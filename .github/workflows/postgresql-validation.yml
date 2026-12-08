@@ -1,0 +1,62 @@
+name: PostgreSQL migration validation
+on:
+  push:
+    branches: ['feature/04-database-foundation', develop]
+    paths: ['docs/04-database/DB_MIGRATIONS/**', '.github/workflows/postgresql-validation.yml']
+  pull_request:
+    paths: ['docs/04-database/DB_MIGRATIONS/**', '.github/workflows/postgresql-validation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: migration_admin
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: etutor_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U migration_admin -d etutor_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: migration_admin
+      PGPASSWORD: ci_only_password
+      PGDATABASE: etutor_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply migrations in order
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(docs/04-database/DB_MIGRATIONS/V*.sql)
+          test "${#files[@]}" -ge 10
+          for file in "${files[@]}"; do
+            echo "Applying $file"
+            psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$file"
+          done
+      - name: Verify tenant tables have forced RLS
+        run: |
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname IN ('platform','institution','iam','integration','academic','admission','student','hr','finance','attendance','examination')
+              AND c.relkind='r' AND NOT (n.nspname='platform' AND c.relname='tenant')
+              AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
+            ) THEN RAISE EXCEPTION 'Missing forced RLS'; END IF;
+          END $$;
+          SELECT schemaname, count(*) FROM pg_tables
+          WHERE schemaname IN ('platform','institution','iam','integration','academic','admission','student','hr','finance','attendance','examination')
+          GROUP BY schemaname ORDER BY schemaname;
+          SQL
