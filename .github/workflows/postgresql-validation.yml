@@ -95,6 +95,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: maven
+          cache-dependency-path: docs/04-database/validation/concurrency-java/pom.xml
       - name: Multi-session concurrency probe
         shell: bash
         run: |
