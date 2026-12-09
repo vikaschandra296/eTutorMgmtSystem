@@ -158,5 +158,76 @@ BEGIN
  END;
  IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T775 expected 23514, got %',actual; END IF;
  RAISE NOTICE 'PASS: DB-T775 Demand reduction rejected';
+ INSERT INTO finance.scholarship_provider VALUES(t,p,'GOV','Government','GOVERNMENT');
+ INSERT INTO finance.scholarship_scheme VALUES(t,s,p,'MERIT',1,'Merit','{}','ACTIVE');
+ INSERT INTO finance.scholarship_budget VALUES(t,b,s,y,'INR',10000);
+ INSERT INTO finance.scholarship_application(tenant_id,id,scheme_id,enrollment_id,requested_by,status,reviewed_by) VALUES(t,a,s,n,m,'APPROVED',q);
+ INSERT INTO finance.scholarship_award VALUES(t,w,a,s,n,b,'INR',1000,'ACTIVE');
+ INSERT INTO finance.scholarship_disbursement(tenant_id,id,award_id,enrollment_id,currency,amount,idempotency_key,method) VALUES(t,d,w,n,'INR',500,'D1','FEE_CREDIT');
+ UPDATE finance.allocation SET amount=500 WHERE tenant_id=t AND payment_id=pay2;
+ actual := '00000';
+ BEGIN
+  INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) VALUES(t,d,n,'INR',fa,fd,500);
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T776 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T776 Pending scholarship credit rejected';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.scholarship_disbursement SET status='SETTLED',settled_at=now() WHERE tenant_id=t AND id=d;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T777 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T777 Settle scholarship';
+ actual := '00000';
+ BEGIN
+  INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) VALUES(t,d,n,'INR',fa,fd,500);
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T778 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T778 Combined exact demand limit';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.allocation SET amount=501 WHERE tenant_id=t AND payment_id=pay2;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T779 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T779 Combined scholarship and payment overflow';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.scholarship_disbursement SET amount=499 WHERE tenant_id=t AND id=d;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T780 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T780 Disbursement reduction rejected';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.scholarship_disbursement SET status='FAILED' WHERE tenant_id=t AND id=d;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T781 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T781 Disbursement status change rejected';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.allocation SET amount=499 WHERE tenant_id=t AND payment_id=pay2;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T782 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T782 Release demand capacity';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.scholarship_fee_credit SET amount=501 WHERE tenant_id=t AND disbursement_id=d;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T783 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T783 Disbursement credit overflow';
 END $$;
 ROLLBACK;
