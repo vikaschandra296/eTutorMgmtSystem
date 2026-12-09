@@ -43,6 +43,22 @@ class FinancialWorkloadTest {
                 profile(same.getFirst(),1000);
                 runWorkload("medium_same_tenant",same,role,100);
                 runWorkload("medium_different_tenants",separate,role,100);
+                // Same fixtures, role and worker counts; candidate index is test-only.
+                q.execute("CREATE INDEX workload_allocation_demand_idx ON finance.allocation(tenant_id,demand_id)");
+                try {
+                    q.execute("ANALYZE finance.allocation");
+                    System.out.println("INDEX_PHASE: candidate");
+                    profile(same.getFirst(),1000);
+                    runWorkload("indexed_medium_same_tenant",same,role,100);
+                    runWorkload("indexed_medium_different_tenants",separate,role,100);
+                } finally {
+                    q.execute("DROP INDEX finance.workload_allocation_demand_idx");
+                }
+                q.execute("ANALYZE finance.allocation");
+                System.out.println("INDEX_PHASE: baseline_repeat");
+                profile(same.getFirst(),1000);
+                runWorkload("repeat_medium_same_tenant",same,role,100);
+                runWorkload("repeat_medium_different_tenants",separate,role,100);
             } finally {
                 q.execute("DROP OWNED BY "+role);
                 q.execute("DROP ROLE "+role);
