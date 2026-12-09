@@ -50,6 +50,9 @@ jobs:
             test "${#matches[@]}" -eq 1
           done
           for file in "${files[@]}"; do
+            if [[ "$file" == */V032__* ]]; then
+              psql -X -v ON_ERROR_STOP=1 --single-transaction -f docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
+            fi
             echo "Applying $file"
             psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$file"
           done
@@ -81,6 +84,11 @@ jobs:
             psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
           done
           echo 'V018-V033 executed; V001-V017 executable suites not yet restored.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify legacy financial upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/LEGACY_FINANCE_UPGRADE_TESTS.sql 2>&1 | tee validation-logs/legacy-finance.log
       - name: Reconstructed foundation regression
         shell: bash
         run: |
@@ -112,7 +120,7 @@ jobs:
           for log in pathlib.Path('validation-logs').glob('*.log'):
               ids.extend(map(int, re.findall(r'(?m)(?:NOTICE:\s+|^)PASS: DB-T(\d+)', log.read_text())))
           counts = collections.Counter(ids)
-          expected = set(range(313, 826))
+          expected = set(range(313, 830))
           missing = sorted(expected - counts.keys())
           extra = sorted(counts.keys() - expected)
           duplicate = sorted(k for k,v in counts.items() if v != 1)
@@ -120,7 +128,7 @@ jobs:
               raise SystemExit(f'Regression inventory mismatch: missing={missing}, extra={extra}, duplicate={duplicate}')
           print(f'Verified {len(counts)} distinct regression IDs')
           PY
-          echo '513 automated cases (DB-T313–825); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
+          echo '517 automated cases (DB-T313–829); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload validation logs
         if: always()
         uses: actions/upload-artifact@v4
