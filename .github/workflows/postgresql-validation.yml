@@ -143,6 +143,12 @@ jobs:
           print(f'Verified {len(counts)} distinct regression IDs')
           PY
           echo '565 automated cases (DB-T313–877); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Financial guard performance baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/FINANCIAL_BENCHMARK.sql 2>&1 | tee validation-logs/financial-benchmark.log
+          test "$(grep -c 'NOTICE:  BENCH:' validation-logs/financial-benchmark.log)" -eq 3
       - name: Upload validation logs
         if: always()
         uses: actions/upload-artifact@v4
