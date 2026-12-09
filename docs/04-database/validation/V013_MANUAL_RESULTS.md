@@ -1,0 +1,2 @@
+# V013 manual validation
+Operator-reported DB-T169–DB-T192: 24/24 passed, rollback, 285 ms. Structural inventory: 14 schemas, 84 tables, 83 forced RLS, 8 hostel tables all forced RLS, 3 hostel exclusion constraints. Cumulative 192 passing tests, 8463 ms reported duration (not benchmark). Concurrent tests, maintenance bed eligibility, cross-enrollment occupancy, authorization and fee integration pending.
