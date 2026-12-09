@@ -44,11 +44,18 @@ BEGIN
  SELECT t,gen_random_uuid(),id,50,m,'REQUESTED' FROM finance.payment WHERE tenant_id=t AND idempotency_key LIKE 'BENCH-%';
  ANALYZE finance.allocation;
  ANALYZE finance.refund_request;
- FOREACH phase IN ARRAY ARRAY['baseline','candidate'] LOOP
+ FOREACH phase IN ARRAY ARRAY['baseline','candidate','allocation_only','refund_only','baseline_repeat'] LOOP
   IF phase='candidate' THEN
    CREATE INDEX bench_allocation_demand ON finance.allocation(tenant_id,demand_id);
    CREATE INDEX bench_refund_payment ON finance.refund_request(tenant_id,payment_id) WHERE status IN ('REQUESTED','APPROVED','SETTLED');
    CREATE INDEX bench_credit_demand ON finance.scholarship_fee_credit(tenant_id,demand_id);
+  ELSIF phase='allocation_only' THEN
+   DROP INDEX finance.bench_refund_payment,finance.bench_credit_demand;
+  ELSIF phase='refund_only' THEN
+   DROP INDEX finance.bench_allocation_demand;
+   CREATE INDEX bench_refund_payment ON finance.refund_request(tenant_id,payment_id) WHERE status IN ('REQUESTED','APPROVED','SETTLED');
+  ELSIF phase='baseline_repeat' THEN
+   DROP INDEX finance.bench_refund_payment;
   END IF;
   samples:=ARRAY[]::numeric[];
   FOR i IN 1..35 LOOP
