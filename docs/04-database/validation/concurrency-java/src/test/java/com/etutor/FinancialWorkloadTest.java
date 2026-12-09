@@ -42,6 +42,7 @@ class FinancialWorkloadTest {
                 runWorkload("populated_different_tenants",separate,role,100);
                 populate(same,separate,100,1000);
                 populateBenefits(same,separate);
+                System.out.println("CREDIT_INDEX_PHASE: baseline");
                 profile(same.getFirst(),1000);
                 profileTargeted(same.getFirst(),1000);
                 runWorkload("medium_same_tenant",same,role,100);
@@ -52,10 +53,33 @@ class FinancialWorkloadTest {
                     runWorkload(table+"_same_tenant",same,role,100,table);
                     runWorkload(table+"_different_tenants",separate,role,100,table);
                 }
+                // A/B/A on identical populated fixtures, restricted role and worker counts.
+                q.execute("CREATE INDEX workload_credit_demand_idx ON finance.scholarship_fee_credit(tenant_id,demand_id)");
+                try {
+                    q.execute("ANALYZE finance.scholarship_fee_credit");
+                    System.out.println("CREDIT_INDEX_PHASE: candidate");
+                    profile(same.getFirst(),1000);
+                    profileTargeted(same.getFirst(),1000);
+                    creditIndexWorkloads(same,separate,role,"credit_index_candidate");
+                } finally {
+                    q.execute("DROP INDEX finance.workload_credit_demand_idx");
+                }
+                q.execute("ANALYZE finance.scholarship_fee_credit");
+                System.out.println("CREDIT_INDEX_PHASE: baseline_repeat");
+                profile(same.getFirst(),1000);
+                profileTargeted(same.getFirst(),1000);
+                creditIndexWorkloads(same,separate,role,"credit_index_repeat");
             } finally {
                 q.execute("DROP OWNED BY "+role);
                 q.execute("DROP ROLE "+role);
             }
+        }
+    }
+
+    private void creditIndexWorkloads(List<Target> same,List<Target> separate,String role,String phase) throws Exception {
+        for(String table:List.of("allocation","refund_request","scholarship_fee_credit")) {
+            runWorkload(phase+"_"+table+"_same_tenant",same,role,100,table);
+            runWorkload(phase+"_"+table+"_different_tenants",separate,role,100,table);
         }
     }
 
