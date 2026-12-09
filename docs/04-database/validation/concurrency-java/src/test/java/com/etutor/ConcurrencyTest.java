@@ -100,7 +100,7 @@ class ConcurrencyTest {
             "SELECT count(*) FROM finance.reconciliation_item WHERE tenant_id='"+t+"' AND external_reference='REF'");
     }
     @Test void financialAllocationRaces() throws Exception {
-        for(int scenario=0;scenario<9;scenario++) {
+        for(int scenario=0;scenario<11;scenario++) {
             UUID t=UUID.randomUUID(), b=UUID.randomUUID(), y=UUID.randomUUID(), p=UUID.randomUUID(), g=UUID.randomUUID(), st=UUID.randomUUID(), n=UUID.randomUUID(), a=UUID.randomUUID(), h=UUID.randomUUID(), fs=UUID.randomUUID(), m=UUID.randomUUID();
             UUID[] installment={UUID.randomUUID(),UUID.randomUUID()}, demand={UUID.randomUUID(),UUID.randomUUID()}, pay={UUID.randomUUID(),UUID.randomUUID()};
             try(var c=connect();var q=c.createStatement()) {
@@ -137,6 +137,13 @@ class ConcurrencyTest {
                 case 1 -> "INSERT INTO finance.allocation VALUES('"+t+"','"+pay[1]+"','"+demand[0]+"','"+a+"',60)";
                 default -> "INSERT INTO finance.refund_request(tenant_id,id,payment_id,amount,requested_by,status) VALUES('"+t+"',gen_random_uuid(),'"+pay[0]+"',60,'"+m+"','REQUESTED')";
             };
+            if(scenario>=9) {
+                String competing="INSERT INTO finance.allocation VALUES('"+t+"','"+pay[0]+"','"+demand[1]+"','"+a+"',60)";
+                compete(802+(scenario-9)*2,first,competing,"40001",
+                    "SELECT count(*) FROM finance.allocation WHERE tenant_id='"+t+"' AND demand_id='"+demand[0]+"' AND amount=60 AND (SELECT count(*) FROM finance.allocation WHERE tenant_id='"+t+"')=1",
+                    false,scenario==9?java.sql.Connection.TRANSACTION_REPEATABLE_READ:java.sql.Connection.TRANSACTION_SERIALIZABLE);
+                continue;
+            }
             if(scenario>=6) {
                 String reduction="UPDATE finance.payment SET amount=50 WHERE tenant_id='"+t+"' AND id='"+pay[0]+"'";
                 String allocationCount="SELECT count(*) FROM finance.allocation WHERE tenant_id='"+t+"' AND amount=60";
@@ -171,8 +178,12 @@ class ConcurrencyTest {
         compete(id,insert,competingInsert,expected,countSql,false);
     }
     void compete(int id, String insert, String competingInsert, String expected, String countSql, boolean rollbackWinner) throws Exception {
+        compete(id,insert,competingInsert,expected,countSql,rollbackWinner,java.sql.Connection.TRANSACTION_READ_COMMITTED);
+    }
+    void compete(int id, String insert, String competingInsert, String expected, String countSql, boolean rollbackWinner, int isolation) throws Exception {
         try (var observer = connect(); var first = connect(); var second = connect();
              var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            second.setTransactionIsolation(isolation);
             first.setAutoCommit(false);
             first.createStatement().executeUpdate(insert);
             String tag = "race-" + UUID.randomUUID();
