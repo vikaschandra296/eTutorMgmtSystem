@@ -4,6 +4,7 @@ on:
   push:
     branches: ['feature/04-database-foundation']
     paths: ['.github/workflows/postgresql-scalability.yml']
+# Bulk fixture benchmark: retain the same 90,000-account target and timeout.
 permissions:
   contents: read
 jobs:
