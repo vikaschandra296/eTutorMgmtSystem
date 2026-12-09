@@ -37,10 +37,12 @@ class FinancialWorkloadTest {
                 runWorkload("restricted_different_tenants",separate,role,1000);
                 populate(same,separate,0,100);
                 profile(same.getFirst(),100);
+                profileTargeted(same.getFirst(),100);
                 runWorkload("populated_same_tenant",same,role,100);
                 runWorkload("populated_different_tenants",separate,role,100);
                 populate(same,separate,100,1000);
                 profile(same.getFirst(),1000);
+                profileTargeted(same.getFirst(),1000);
                 runWorkload("medium_same_tenant",same,role,100);
                 runWorkload("medium_different_tenants",separate,role,100);
             } finally {
@@ -90,6 +92,38 @@ class FinancialWorkloadTest {
                     try(var rs=p.executeQuery()) {
                         while(rs.next()) System.out.println(rs.getString(1));
                     }
+                }
+            }
+            c.rollback();
+        }
+    }
+
+    // Exact V038 predicates, with JDBC parameters in place of PL/pgSQL variables.
+    private void profileTargeted(Target target,int size) throws SQLException {
+        String[] queries={
+            "SELECT 1 FROM finance.payment p CROSS JOIN LATERAL (SELECT coalesce(sum(a.amount),0) AS total FROM finance.allocation a WHERE a.tenant_id=?::uuid AND a.payment_id=p.id) a CROSS JOIN LATERAL (SELECT coalesce(sum(r.amount),0) AS total FROM finance.refund_request r WHERE r.tenant_id=?::uuid AND r.payment_id=p.id AND r.status IN ('REQUESTED','APPROVED','SETTLED')) r WHERE p.tenant_id=?::uuid AND p.id=ANY(?::uuid[]) AND (a.total+r.total>p.amount OR (p.status<>'SETTLED' AND a.total+r.total>0)) LIMIT 1",
+            "SELECT 1 FROM finance.demand d CROSS JOIN LATERAL (SELECT coalesce(sum(a.amount),0) AS total FROM finance.allocation a WHERE a.tenant_id=?::uuid AND a.demand_id=d.id) a CROSS JOIN LATERAL (SELECT coalesce(sum(c.amount),0) AS total FROM finance.scholarship_fee_credit c WHERE c.tenant_id=?::uuid AND c.demand_id=d.id) c WHERE d.tenant_id=?::uuid AND d.id=ANY(?::uuid[]) AND a.total+c.total>d.amount LIMIT 1",
+            "SELECT 1 FROM finance.scholarship_disbursement d CROSS JOIN LATERAL (SELECT coalesce(sum(c.amount),0) AS total FROM finance.scholarship_fee_credit c WHERE c.tenant_id=?::uuid AND c.disbursement_id=d.id) c WHERE d.tenant_id=?::uuid AND d.id=ANY(?::uuid[]) AND (c.total>d.amount OR (c.total>0 AND (d.status<>'SETTLED' OR d.method<>'FEE_CREDIT'))) LIMIT 1"
+        };
+        String[] names={"payment","demand","scholarship"};
+        try(var c=connect();var q=c.createStatement()) {
+            q.execute("SET ROLE etutor_financial_guard_owner");
+            c.setAutoCommit(false);
+            q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
+            String demand;
+            try(var p=c.prepareStatement("SELECT demand_id FROM finance.allocation WHERE tenant_id=?::uuid AND payment_id=?::uuid")) {
+                p.setString(1,target.tenant()); p.setString(2,target.payment());
+                try(var rs=p.executeQuery()) { assertTrue(rs.next()); demand=rs.getString(1); assertFalse(rs.next()); }
+            }
+            // Scholarship fixture is empty: explicitly profile an absent key, not a populated credit.
+            String[] ids={target.payment(),demand,UUID.randomUUID().toString()};
+            for(int i=0;i<queries.length;i++) {
+                try(var p=c.prepareStatement("EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) "+queries[i])) {
+                    int n=i==2?2:3;
+                    for(int k=1;k<=n;k++) p.setString(k,target.tenant());
+                    p.setArray(n+1,c.createArrayOf("uuid",new String[]{ids[i]}));
+                    System.out.printf("TARGETED_PROFILE: accounts=%d check=%s key_present=%s%n",size,names[i],i!=2);
+                    try(var rs=p.executeQuery()) { while(rs.next()) System.out.println(rs.getString(1)); }
                 }
             }
             c.rollback();
