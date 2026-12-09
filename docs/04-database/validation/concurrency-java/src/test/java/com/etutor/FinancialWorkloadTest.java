@@ -53,22 +53,27 @@ class FinancialWorkloadTest {
                     runWorkload(table+"_same_tenant",same,role,100,table);
                     runWorkload(table+"_different_tenants",separate,role,100,table);
                 }
-                // A/B/A on identical populated fixtures, restricted role and worker counts.
-                q.execute("CREATE INDEX workload_credit_demand_idx ON finance.scholarship_fee_credit(tenant_id,demand_id)");
+                q.execute("GRANT INSERT, DELETE ON finance.scholarship_fee_credit TO "+role);
+                // Balanced ABBA / BAAB sequence; longer fixed-count samples.
+                boolean indexed=false;
                 try {
-                    q.execute("ANALYZE finance.scholarship_fee_credit");
-                    System.out.println("CREDIT_INDEX_PHASE: candidate");
-                    profile(same.getFirst(),1000);
-                    profileTargeted(same.getFirst(),1000);
-                    creditIndexWorkloads(same,separate,role,"credit_index_candidate");
+                    boolean[] sequence={false,true,true,false,true,false,false,true};
+                    for(int round=0;round<sequence.length;round++) {
+                        if(sequence[round]!=indexed) {
+                            q.execute(sequence[round]?"CREATE INDEX workload_credit_demand_idx ON finance.scholarship_fee_credit(tenant_id,demand_id)":"DROP INDEX finance.workload_credit_demand_idx");
+                            indexed=sequence[round];
+                            q.execute("ANALYZE finance.scholarship_fee_credit");
+                        }
+                        String phase="credit_round_"+round+(indexed?"_indexed":"_baseline");
+                        System.out.println("CREDIT_INDEX_PHASE: "+phase);
+                        profile(same.getFirst(),1000);
+                        profileTargeted(same.getFirst(),1000);
+                        creditIndexWorkloads(same,separate,role,phase);
+                        creditChurn(same.getFirst(),role,phase);
+                    }
                 } finally {
-                    q.execute("DROP INDEX finance.workload_credit_demand_idx");
+                    if(indexed) q.execute("DROP INDEX finance.workload_credit_demand_idx");
                 }
-                q.execute("ANALYZE finance.scholarship_fee_credit");
-                System.out.println("CREDIT_INDEX_PHASE: baseline_repeat");
-                profile(same.getFirst(),1000);
-                profileTargeted(same.getFirst(),1000);
-                creditIndexWorkloads(same,separate,role,"credit_index_repeat");
             } finally {
                 q.execute("DROP OWNED BY "+role);
                 q.execute("DROP ROLE "+role);
@@ -78,8 +83,32 @@ class FinancialWorkloadTest {
 
     private void creditIndexWorkloads(List<Target> same,List<Target> separate,String role,String phase) throws Exception {
         for(String table:List.of("allocation","refund_request","scholarship_fee_credit")) {
-            runWorkload(phase+"_"+table+"_same_tenant",same,role,100,table);
-            runWorkload(phase+"_"+table+"_different_tenants",separate,role,100,table);
+            runWorkload(phase+"_"+table+"_same_tenant",same,role,400,table);
+            runWorkload(phase+"_"+table+"_different_tenants",separate,role,400,table);
+        }
+    }
+
+    private void creditChurn(Target target,String role,String phase) throws SQLException {
+        try(var c=connect();var q=c.createStatement()) {
+            q.execute("SET ROLE "+role);
+            q.execute("SET statement_timeout='15s'");
+            c.setAutoCommit(false);
+            String predicate="tenant_id='"+target.tenant()+"' AND demand_id=(SELECT demand_id FROM finance.allocation WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"')";
+            List<Double> samples=new ArrayList<>();
+            for(int i=0;i<400;i++) {
+                long began=System.nanoTime();
+                q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
+                assertEquals(1,q.executeUpdate("WITH removed AS (DELETE FROM finance.scholarship_fee_credit WHERE "+predicate+" RETURNING tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) SELECT * FROM removed"));
+                c.commit();
+                samples.add((System.nanoTime()-began)/1_000_000.0);
+            }
+            Collections.sort(samples);
+            System.out.printf(Locale.ROOT,"CREDIT_CHURN: phase=%s commits=%d p50_ms=%.3f p95_ms=%.3f%n",phase,samples.size(),samples.get(199),samples.get(379));
+            q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
+            try(var rs=q.executeQuery("SELECT count(*),min(amount) FROM finance.scholarship_fee_credit WHERE "+predicate)) {
+                assertTrue(rs.next()); assertEquals(1,rs.getInt(1)); assertEquals(400,rs.getInt(2));
+            }
+            c.rollback();
         }
     }
 
@@ -239,7 +268,7 @@ class FinancialWorkloadTest {
     private void runWorkload(String scenario,List<Target> targets,String role,int iterations,String table) throws Exception {
         int amount=table.equals("allocation")?800:table.equals("refund_request")?100:400;
         // Disposable fixtures; run only in the isolated validation database.
-        for (int workers : new int[]{1,2,4,8}) {
+        for (int workers : scenario.startsWith("credit_round_")?new int[]{8}:new int[]{1,2,4,8}) {
             var ready = new CountDownLatch(workers);
             var start = new CountDownLatch(1);
             try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -284,6 +313,18 @@ class FinancialWorkloadTest {
                 start.countDown();
                 assertTrue(allReady,"workers ready");
                 List<Double> samples=new ArrayList<>();
+                long lockSamples=0, activeSamples=0;
+                if(scenario.startsWith("credit_round_")) {
+                    try(var observer=connect();var oq=observer.createStatement()) {
+                        while(futures.stream().anyMatch(f->!f.isDone())) {
+                            try(var rs=oq.executeQuery("SELECT count(*) FILTER (WHERE wait_event_type='Lock'),count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='active'")) {
+                                assertTrue(rs.next()); lockSamples+=rs.getLong(1); activeSamples+=rs.getLong(2);
+                            }
+                            Thread.sleep(50);
+                        }
+                    }
+                    System.out.printf("LOCK_SAMPLES: scenario=%s lock=%d active=%d%n",scenario,lockSamples,activeSamples);
+                }
                 for (var f:futures) samples.addAll(f.get(300,TimeUnit.SECONDS));
                 double seconds=(System.nanoTime()-began)/1_000_000_000.0;
                 Collections.sort(samples);
