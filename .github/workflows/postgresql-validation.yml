@@ -81,6 +81,11 @@ jobs:
             psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
           done
           echo 'V018-V031 executed; V001-V017 executable suites not yet restored.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Reconstructed foundation regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/FOUNDATION_RECONSTRUCTED_TESTS.sql 2>&1 | tee validation-logs/foundation-reconstructed.log
       - name: Restricted role tenant isolation
         shell: bash
         run: |
