@@ -35,6 +35,23 @@ class ConcurrencyTest {
         compete(746, "INSERT INTO library.loan(tenant_id,id,branch_id,copy_id,member_id,issued_at,due_at,status) VALUES('"+t+"',gen_random_uuid(),'"+b+"','"+cp+"','"+lm+"',now(),now()+interval '14 days','OPEN')",
             "23505", "SELECT count(*) FROM library.loan WHERE tenant_id='"+t+"' AND copy_id='"+cp+"' AND status='OPEN'");
     }
+    @Test void overlappingHostelAllocation() throws Exception {
+        UUID t=UUID.randomUUID(), b=UUID.randomUUID(), y=UUID.randomUUID(), p=UUID.randomUUID(), g=UUID.randomUUID(), s=UUID.randomUUID(), n=UUID.randomUUID(), h=UUID.randomUUID(), rm=UUID.randomUUID(), bd=UUID.randomUUID();
+        try(var c=connect(); var q=c.createStatement()) {
+            q.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
+            q.execute("INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES('"+t+"','"+b+"','MAIN','Main','ACTIVE')");
+            q.execute("INSERT INTO academic.academic_year(tenant_id,id,code,starts_on,ends_on,status) VALUES('"+t+"','"+y+"','2027','2027-04-01','2028-03-31','ACTIVE')");
+            q.execute("INSERT INTO academic.program(tenant_id,id,code,name,kind) VALUES('"+t+"','"+p+"','SCHOOL','School','SCHOOL')");
+            q.execute("INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity) VALUES('"+t+"','"+g+"','"+b+"','"+y+"','"+p+"','G1',40)");
+            q.execute("INSERT INTO student.person(tenant_id,id,student_no,legal_name) VALUES('"+t+"','"+s+"','S1','Synthetic')");
+            q.execute("INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,starts_on,status) VALUES('"+t+"','"+n+"','"+s+"','"+g+"','2027-04-01','ACTIVE')");
+            q.execute("INSERT INTO hostel.residence VALUES('"+t+"','"+h+"','"+b+"','H1','Hostel','ACTIVE')");
+            q.execute("INSERT INTO hostel.room VALUES('"+t+"','"+rm+"','"+h+"','R1','ACTIVE')");
+            q.execute("INSERT INTO hostel.bed VALUES('"+t+"','"+bd+"','"+rm+"','"+h+"','B1','ACTIVE')");
+        }
+        compete(748, "INSERT INTO hostel.allocation VALUES('"+t+"',gen_random_uuid(),'"+h+"','"+bd+"','"+n+"','2027-04-01',NULL,'ACTIVE')",
+            "23P01", "SELECT count(*) FROM hostel.allocation WHERE tenant_id='"+t+"' AND bed_id='"+bd+"'");
+    }
     void compete(int id, String insert, String expected, String countSql) throws Exception {
         try (var observer = connect(); var first = connect(); var second = connect();
              var executor = Executors.newVirtualThreadPerTaskExecutor()) {
