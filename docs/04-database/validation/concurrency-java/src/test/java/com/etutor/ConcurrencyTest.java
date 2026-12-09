@@ -52,7 +52,33 @@ class ConcurrencyTest {
         compete(748, "INSERT INTO hostel.allocation VALUES('"+t+"',gen_random_uuid(),'"+h+"','"+bd+"','"+n+"','2027-04-01',NULL,'ACTIVE')",
             "23P01", "SELECT count(*) FROM hostel.allocation WHERE tenant_id='"+t+"' AND bed_id='"+bd+"'");
     }
+    @Test void timetableConflicts() throws Exception {
+        for (int conflict=0; conflict<3; conflict++) {
+            UUID t=UUID.randomUUID(), b=UUID.randomUUID(), y=UUID.randomUUID(), p=UUID.randomUUID(), sub=UUID.randomUUID();
+            UUID[] g={UUID.randomUUID(),UUID.randomUUID()}, e={UUID.randomUUID(),UUID.randomUUID()}, room={UUID.randomUUID(),UUID.randomUUID()};
+            try(var c=connect(); var q=c.createStatement()) {
+                q.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
+                q.execute("INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES('"+t+"','"+b+"','MAIN','Main','ACTIVE')");
+                q.execute("INSERT INTO academic.academic_year(tenant_id,id,code,starts_on,ends_on,status) VALUES('"+t+"','"+y+"','2027','2027-04-01','2028-03-31','ACTIVE')");
+                q.execute("INSERT INTO academic.program(tenant_id,id,code,name,kind) VALUES('"+t+"','"+p+"','SCHOOL','School','SCHOOL')");
+                q.execute("INSERT INTO academic.subject(tenant_id,id,code,name) VALUES('"+t+"','"+sub+"','MATH','Math')");
+                for(int i=0;i<2;i++) {
+                    q.execute("INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity) VALUES('"+t+"','"+g[i]+"','"+b+"','"+y+"','"+p+"','G"+i+"',40)");
+                    q.execute("INSERT INTO academic.group_subject VALUES('"+t+"','"+g[i]+"','"+sub+"',5)");
+                    q.execute("INSERT INTO hr.employee(tenant_id,id,employee_no,legal_name,status) VALUES('"+t+"','"+e[i]+"','E"+i+"','Synthetic','ACTIVE')");
+                    q.execute("INSERT INTO institution.facility(tenant_id,id,branch_id,code,name,capacity) VALUES('"+t+"','"+room[i]+"','"+b+"','R"+i+"','Room',40)");
+                }
+            }
+            String prefix="INSERT INTO academic.timetable_slot(tenant_id,id,group_id,subject_id,teacher_id,facility_id,starts_at,ends_at,status) VALUES('"+t+"',gen_random_uuid(),";
+            String first=prefix+"'"+g[0]+"','"+sub+"','"+e[0]+"','"+room[0]+"','2027-04-02 09:00+00','2027-04-02 10:00+00','SCHEDULED')";
+            String second=prefix+"'"+g[conflict==0?0:1]+"','"+sub+"','"+e[conflict==1?0:1]+"','"+room[conflict==2?0:1]+"','2027-04-02 09:30+00','2027-04-02 10:30+00','SCHEDULED')";
+            compete(750+2*conflict, first, second, "23P01", "SELECT count(*) FROM academic.timetable_slot WHERE tenant_id='"+t+"'");
+        }
+    }
     void compete(int id, String insert, String expected, String countSql) throws Exception {
+        compete(id, insert, insert, expected, countSql);
+    }
+    void compete(int id, String insert, String competingInsert, String expected, String countSql) throws Exception {
         try (var observer = connect(); var first = connect(); var second = connect();
              var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             first.setAutoCommit(false);
@@ -61,7 +87,7 @@ class ConcurrencyTest {
             second.createStatement().execute("SET application_name='" + tag + "'");
             second.createStatement().execute("SET statement_timeout='15s'");
             Future<String> result = executor.submit(() -> {
-                try { second.createStatement().executeUpdate(insert); return "00000"; }
+                try { second.createStatement().executeUpdate(competingInsert); return "00000"; }
                 catch (SQLException e) { return e.getSQLState(); }
             });
             try {
