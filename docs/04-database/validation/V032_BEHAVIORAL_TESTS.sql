@@ -1,0 +1,162 @@
+BEGIN;
+DO $$
+DECLARE
+ t uuid := gen_random_uuid();
+ p uuid := gen_random_uuid();
+ s uuid := gen_random_uuid();
+ b uuid := gen_random_uuid();
+ y uuid := gen_random_uuid();
+ a uuid := gen_random_uuid();
+ n uuid := gen_random_uuid();
+ m uuid := gen_random_uuid();
+ q uuid := gen_random_uuid();
+ w uuid := gen_random_uuid();
+ f uuid := gen_random_uuid();
+ d uuid := gen_random_uuid();
+ d2 uuid := gen_random_uuid();
+ fa uuid := gen_random_uuid();
+ fa2 uuid := gen_random_uuid();
+ fd uuid := gen_random_uuid();
+ br uuid := gen_random_uuid();
+ pr uuid := gen_random_uuid();
+ g uuid := gen_random_uuid();
+ st uuid := gen_random_uuid();
+ st2 uuid := gen_random_uuid();
+ n2 uuid := gen_random_uuid();
+ fh uuid := gen_random_uuid();
+ fs uuid := gen_random_uuid();
+ fi uuid := gen_random_uuid();
+ actual text;
+ pay uuid := gen_random_uuid();
+ pay2 uuid := gen_random_uuid();
+ refund uuid := gen_random_uuid();
+BEGIN
+ INSERT INTO platform.tenant(id,slug,display_name,status) VALUES(t,'test-'||t,'Scholarship Test','ACTIVE');
+ PERFORM set_config('app.tenant_id',t::text,true);
+ INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES(t,br,'MAIN','Main','ACTIVE');
+ INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES(t,m,'test','maker','ACTIVE'),(t,q,'test','checker','ACTIVE');
+ INSERT INTO academic.academic_year(tenant_id,id,code,starts_on,ends_on,status) VALUES(t,y,'2027','2027-04-01','2028-03-31','ACTIVE');
+ INSERT INTO academic.program(tenant_id,id,code,name,kind) VALUES(t,pr,'SCHOOL','School','SCHOOL');
+ INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity) VALUES(t,g,br,y,pr,'G1',40);
+ INSERT INTO student.person(tenant_id,id,student_no,legal_name) VALUES(t,st,'S1','Student'),(t,st2,'S2','Other');
+ INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,starts_on,status) VALUES(t,n,st,g,'2027-04-01','ACTIVE'),(t,n2,st2,g,'2027-04-01','ACTIVE');
+ INSERT INTO finance.fee_head VALUES(t,fh,'TUITION','Tuition','REVENUE');
+ INSERT INTO finance.fee_structure VALUES(t,fs,g,1,'INR','PUBLISHED');
+ INSERT INTO finance.installment VALUES(t,fi,fs,fh,'2027-05-01',2000);
+ INSERT INTO finance.fee_account VALUES(t,fa,n,'INR'),(t,fa2,n2,'INR');
+ INSERT INTO finance.demand VALUES(t,fd,fa,fi,2000,'2027-05-01');
+ INSERT INTO finance.payment(tenant_id,id,account_id,currency,amount,idempotency_key,provider,provider_account,status) VALUES(t,pay,fa,'INR',1000,'P1','TEST','A','SETTLED'),(t,pay2,fa,'INR',2000,'P2','TEST','A','PENDING');
+ actual := '00000';
+ BEGIN
+  INSERT INTO finance.allocation VALUES(t,pay,fd,fa,800);
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T762 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T762 Valid allocation';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.allocation SET amount=1001 WHERE tenant_id=t AND payment_id=pay;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T763 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T763 Payment overflow';
+ actual := '00000';
+ BEGIN
+  INSERT INTO finance.allocation VALUES(t,pay2,fd,fa,100);
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T764 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T764 Pending payment rejected';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.payment SET amount=799 WHERE tenant_id=t AND id=pay;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T765 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T765 Payment reduction rejected';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.payment SET status='FAILED' WHERE tenant_id=t AND id=pay;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T766 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T766 Invalid status change rejected';
+ actual := '00000';
+ BEGIN
+  INSERT INTO finance.refund_request(tenant_id,id,payment_id,amount,requested_by,status) VALUES(t,refund,pay,200,m,'REQUESTED');
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T767 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T767 Exact remaining refund';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.refund_request SET amount=201 WHERE tenant_id=t AND id=refund;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T768 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T768 Refund overflow';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.allocation SET amount=801 WHERE tenant_id=t AND payment_id=pay;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T769 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T769 Combined limit';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.refund_request SET status='REJECTED' WHERE tenant_id=t AND id=refund;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T770 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T770 Release reservation';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.allocation SET amount=1000 WHERE tenant_id=t AND payment_id=pay;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T771 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T771 Exact payment limit';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.payment SET status='SETTLED' WHERE tenant_id=t AND id=pay2;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T772 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T772 Settle second payment';
+ actual := '00000';
+ BEGIN
+  INSERT INTO finance.allocation VALUES(t,pay2,fd,fa,1001);
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T773 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T773 Demand overflow';
+ actual := '00000';
+ BEGIN
+  INSERT INTO finance.allocation VALUES(t,pay2,fd,fa,1000);
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '00000' THEN RAISE EXCEPTION 'FAIL: DB-T774 expected 00000, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T774 Exact demand limit';
+ actual := '00000';
+ BEGIN
+  UPDATE finance.demand SET amount=1999 WHERE tenant_id=t AND id=fd;
+  IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
+ EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
+ END;
+ IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T775 expected 23514, got %',actual; END IF;
+ RAISE NOTICE 'PASS: DB-T775 Demand reduction rejected';
+END $$;
+ROLLBACK;
