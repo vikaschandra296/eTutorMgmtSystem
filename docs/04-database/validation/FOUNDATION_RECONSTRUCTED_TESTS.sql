@@ -93,5 +93,5 @@ BEGIN
  EXCEPTION WHEN check_violation THEN NULL;
  END;
  RAISE NOTICE 'PASS: DB-T678 invalid grading revision rejected';
-END $;
+END $$;
 ROLLBACK;
