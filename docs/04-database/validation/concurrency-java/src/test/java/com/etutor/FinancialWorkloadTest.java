@@ -53,12 +53,108 @@ class FinancialWorkloadTest {
                     runWorkload(table+"_same_tenant",same,role,100,table);
                     runWorkload(table+"_different_tenants",separate,role,100,table);
                 }
+                mixedWorkload("mixed_shared_records",Collections.nCopies(8,same.getFirst()),role);
+                mixedWorkload("mixed_same_tenant",same,role);
+                mixedWorkload("mixed_different_tenants",separate,role);
                 q.execute("GRANT INSERT, DELETE ON finance.scholarship_fee_credit TO "+role);
                 creditChurn(same.getFirst(),role,"permanent_v039");
             } finally {
                 q.execute("DROP OWNED BY "+role);
                 q.execute("DROP ROLE "+role);
             }
+        }
+    }
+
+    // Each transaction mutates one financial row twice; rejected attempts must roll back both changes.
+    private void mixedWorkload(String scenario,List<Target> targets,String role) throws Exception {
+        String[] tables={"allocation","refund_request","scholarship_fee_credit"};
+        int[] amounts={800,100,400};
+        for(int workers:new int[]{1,2,4,8}) {
+            var ready=new CountDownLatch(workers);
+            var start=new CountDownLatch(1);
+            var done=new CountDownLatch(workers);
+            List<Future<List<Double>>> futures=new ArrayList<>();
+            long lockSamples=0,activeSamples=0;
+            try(var pool=Executors.newVirtualThreadPerTaskExecutor()) {
+                for(int w=0;w<workers;w++) {
+                    final int worker=w;
+                    futures.add(pool.submit(()->{
+                        List<Double> samples=new ArrayList<>();
+                        try(var c=connect();var q=c.createStatement()) {
+                            q.execute("SET ROLE "+role);
+                            q.execute("SET statement_timeout='15s'");
+                            try(var rs=q.executeQuery("SELECT current_user,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user")) {
+                                assertTrue(rs.next()); assertEquals(role,rs.getString(1));
+                                assertFalse(rs.getBoolean(2)); assertFalse(rs.getBoolean(3));
+                            }
+                            c.setAutoCommit(false);
+                            Target target=targets.get(worker);
+                            ready.countDown();
+                            assertTrue(start.await(30,TimeUnit.SECONDS));
+                            for(int i=0;i<120;i++) {
+                                int op=(worker+i)%3;
+                                String predicate="tenant_id='"+target.tenant()+"' AND "+(op==2?"demand_id=(SELECT demand_id FROM finance.allocation WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"')":"payment_id='"+target.payment()+"'");
+                                String update="UPDATE finance."+tables[op]+" SET amount=";
+                                long began=System.nanoTime();
+                                boolean reject=i%10==0;
+                                try {
+                                    q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
+                                    assertEquals(1,q.executeUpdate(update+(amounts[op]+1)+" WHERE "+predicate));
+                                    if(reject) {
+                                        SQLException ex=assertThrows(SQLException.class,()->q.executeUpdate(update+"100000 WHERE "+predicate));
+                                        assertEquals("23514",ex.getSQLState());
+                                        c.rollback();
+                                    } else {
+                                        assertEquals(1,q.executeUpdate(update+amounts[op]+" WHERE "+predicate));
+                                        c.commit();
+                                        samples.add((System.nanoTime()-began)/1_000_000.0);
+                                    }
+                                } catch(Exception | AssertionError ex) { c.rollback(); throw ex; }
+                            }
+                        } finally { done.countDown(); }
+                        return samples;
+                    }));
+                }
+                boolean allReady=ready.await(30,TimeUnit.SECONDS);
+                long began=System.nanoTime();
+                start.countDown();
+                assertTrue(allReady);
+                try(var observer=connect();var q=observer.createStatement()) {
+                    long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(180);
+                    while(!done.await(50,TimeUnit.MILLISECONDS)) {
+                        assertTrue(System.nanoTime()<deadline,"mixed workload deadline");
+                        try(var rs=q.executeQuery("SELECT count(*) FILTER (WHERE wait_event_type='Lock'),count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='active'")) {
+                            assertTrue(rs.next()); lockSamples+=rs.getLong(1); activeSamples+=rs.getLong(2);
+                        }
+                    }
+                }
+                List<Double> samples=new ArrayList<>();
+                for(var future:futures) samples.addAll(future.get(30,TimeUnit.SECONDS));
+                double seconds=(System.nanoTime()-began)/1_000_000_000.0;
+                Collections.sort(samples);
+                assertEquals(workers*108,samples.size());
+                System.out.printf(Locale.ROOT,"MIXED: scenario=%s workers=%d commits=%d rejected=%d p50_ms=%.3f p95_ms=%.3f commits_per_second=%.3f lock_samples=%d active_samples=%d%n",scenario,workers,samples.size(),workers*12,samples.get((int)Math.ceil(samples.size()*.5)-1),samples.get((int)Math.ceil(samples.size()*.95)-1),samples.size()/seconds,lockSamples,activeSamples);
+            }
+            for(Target target:new HashSet<>(targets)) try(var c=connect();var q=c.createStatement()) {
+                q.execute("SET ROLE "+role);
+                c.setAutoCommit(false);
+                q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
+                for(int op=0;op<3;op++) {
+                    String predicate="tenant_id='"+target.tenant()+"' AND "+(op==2?"demand_id=(SELECT demand_id FROM finance.allocation WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"')":"payment_id='"+target.payment()+"'");
+                    try(var rs=q.executeQuery("SELECT count(*),min(amount),max(amount) FROM finance."+tables[op]+" WHERE "+predicate)) {
+                        assertTrue(rs.next()); assertEquals(1,rs.getInt(1)); assertEquals(amounts[op],rs.getInt(2)); assertEquals(amounts[op],rs.getInt(3));
+                    }
+                }
+                c.rollback();
+            }
+            for(String tenant:targets.stream().map(Target::tenant).distinct().toList()) try(var c=connect();var q=c.createStatement()) {
+                q.execute("SET ROLE etutor_financial_guard_owner");
+                c.setAutoCommit(false);
+                q.execute("SELECT set_config('app.tenant_id','"+tenant+"',true)");
+                q.execute("SELECT finance.validate_financial_totals('"+tenant+"'::uuid)");
+                c.rollback();
+            }
+            System.out.printf("MIXED_RECONCILED: scenario=%s workers=%d%n",scenario,workers);
         }
     }
 
