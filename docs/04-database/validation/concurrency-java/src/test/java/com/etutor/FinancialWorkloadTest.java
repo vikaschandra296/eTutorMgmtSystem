@@ -196,9 +196,19 @@ class FinancialWorkloadTest {
                     for(String tenant:tenants) {
                         int existing=previous==0?(tenant.equals(same.getFirst().tenant())?8:1):previous;
                         seed.setAutoCommit(false);
+                        if(EXTENDED && size>1000) {
+                            for(int i=existing;i<size;i+=1000) {
+                                int end=Math.min(size,i+1000);
+                                long start=System.nanoTime();
+                                bulkFixture(stmt,tenant,1000+i,1000+end);
+                                seed.commit();
+                                System.out.printf(Locale.ROOT,"SEED_PROGRESS: tenant=%s accounts=%d/%d seconds=%.3f%n",tenant,end,size,(System.nanoTime()-start)/1e9);
+                            }
+                        } else {
                         for(int i=existing;i<size;i++) {
                             fixture(stmt,tenant,1000+i);
                             if((i-existing+1)%250==0) seed.commit();
+                        }
                         }
                         seed.commit();
                         stmt.execute("SELECT set_config('app.tenant_id','"+tenant+"',false)");
@@ -240,6 +250,7 @@ class FinancialWorkloadTest {
                 }
                 q.execute("SELECT finance.validate_financial_totals("+t+"::uuid)");
                 c.commit();
+                System.out.printf("BENEFIT_PROGRESS: tenant=%s accounts=%d%n",tenant,size);
             }
             for(String table:List.of("refund_request","scholarship_disbursement","scholarship_fee_credit")) q.execute("ANALYZE finance."+table);
             c.commit();
@@ -304,6 +315,25 @@ class FinancialWorkloadTest {
             }
             c.rollback();
         }
+    }
+
+    // Extended-only set-based fixture creation; all database triggers remain active.
+    private void bulkFixture(Statement q,String tenant,int from,int to) throws SQLException {
+        q.execute("SELECT set_config('app.tenant_id','"+tenant+"',true)");
+        q.execute("CREATE TEMP TABLE scale_fixture ON COMMIT DROP AS SELECT '"+tenant+"'::uuid AS tenant_id,i,gen_random_uuid() AS a,gen_random_uuid() AS d,gen_random_uuid() AS p,gen_random_uuid() AS b,gen_random_uuid() AS y,gen_random_uuid() AS pr,gen_random_uuid() AS g,gen_random_uuid() AS st,gen_random_uuid() AS n,gen_random_uuid() AS h,gen_random_uuid() AS fs,gen_random_uuid() AS fi FROM generate_series("+from+","+ (to-1)+") AS i");
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO institution.branch(tenant_id,id,code,name,status) SELECT tenant_id,b,('B'||i),'Branch','ACTIVE' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=institution.branch rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO academic.academic_year(tenant_id,id,code,starts_on,ends_on,status) SELECT tenant_id,y,('Y'||i),'2027-04-01','2028-03-31','ACTIVE' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=academic.academic_year rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO academic.program(tenant_id,id,code,name,kind) SELECT tenant_id,pr,('P'||i),'School','SCHOOL' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=academic.program rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity) SELECT tenant_id,g,b,y,pr,('G'||i),40 FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=academic.learning_group rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO student.person(tenant_id,id,student_no,legal_name) SELECT tenant_id,st,('S'||i),'Synthetic' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=student.person rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,starts_on,status) SELECT tenant_id,n,st,g,'2027-04-01','ACTIVE' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=student.enrollment rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO finance.fee_head SELECT tenant_id,h,('H'||i),'Tuition','REVENUE' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=finance.fee_head rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO finance.fee_structure SELECT tenant_id,fs,g,1,'INR','PUBLISHED' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=finance.fee_structure rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO finance.installment SELECT tenant_id,fi,fs,h,'2027-05-01',2000 FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=finance.installment rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO finance.fee_account SELECT tenant_id,a,n,'INR' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=finance.fee_account rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO finance.demand SELECT tenant_id,d,a,fi,2000,'2027-05-01' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=finance.demand rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO finance.payment(tenant_id,id,account_id,currency,amount,idempotency_key,provider,provider_account,status) SELECT tenant_id,p,a,'INR',1000,('P'||i),'TEST','A','SETTLED' FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=finance.payment rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
+        { long start=System.nanoTime(); assertEquals(to-from,q.executeUpdate("INSERT INTO finance.allocation SELECT tenant_id,p,d,a,800 FROM scale_fixture")); System.out.printf(Locale.ROOT,"SEED_TABLE: table=finance.allocation rows=%d seconds=%.3f%n",to-from,(System.nanoTime()-start)/1e9); }
     }
 
     private Target fixture(Statement q, String existing, int i) throws SQLException {
