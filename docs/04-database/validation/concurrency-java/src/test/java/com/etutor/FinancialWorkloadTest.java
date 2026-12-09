@@ -14,7 +14,52 @@ class FinancialWorkloadTest {
             System.getenv("PGUSER"), System.getenv("PGPASSWORD"));
     }
 
+    record Target(String tenant, String payment) {}
+
+    @Test void independentUpdates() throws Exception {
+        List<Target> same = new ArrayList<>(), separate = new ArrayList<>();
+        try (var c=connect(); var q=c.createStatement()) {
+            for (int i=0;i<8;i++) {
+                same.add(fixture(q, i==0 ? null : same.getFirst().tenant(), i));
+                separate.add(fixture(q,null,i));
+            }
+        }
+        runWorkload("same_tenant",same);
+        runWorkload("different_tenants",separate);
+    }
+
+    private Target fixture(Statement q, String existing, int i) throws SQLException {
+        String t=existing==null?UUID.randomUUID().toString():existing;
+        String a=UUID.randomUUID().toString(), d=UUID.randomUUID().toString(), p=UUID.randomUUID().toString();
+        String b=UUID.randomUUID().toString(), y=UUID.randomUUID().toString(), pr=UUID.randomUUID().toString(), g=UUID.randomUUID().toString();
+        String st=UUID.randomUUID().toString(), n=UUID.randomUUID().toString(), h=UUID.randomUUID().toString(), fs=UUID.randomUUID().toString(), fi=UUID.randomUUID().toString();
+        if(existing==null) q.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','workload-"+t+"','Workload','ACTIVE')");
+        q.execute("SELECT set_config('app.tenant_id','"+t+"',false)");
+        q.execute("INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES('"+t+"','"+b+"','B"+i+"','Branch','ACTIVE')");
+        q.execute("INSERT INTO academic.academic_year(tenant_id,id,code,starts_on,ends_on,status) VALUES('"+t+"','"+y+"','Y"+i+"','2027-04-01','2028-03-31','ACTIVE')");
+        q.execute("INSERT INTO academic.program(tenant_id,id,code,name,kind) VALUES('"+t+"','"+pr+"','P"+i+"','School','SCHOOL')");
+        q.execute("INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity) VALUES('"+t+"','"+g+"','"+b+"','"+y+"','"+pr+"','G"+i+"',40)");
+        q.execute("INSERT INTO student.person(tenant_id,id,student_no,legal_name) VALUES('"+t+"','"+st+"','S"+i+"','Synthetic')");
+        q.execute("INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,starts_on,status) VALUES('"+t+"','"+n+"','"+st+"','"+g+"','2027-04-01','ACTIVE')");
+        q.execute("INSERT INTO finance.fee_head VALUES('"+t+"','"+h+"','H"+i+"','Tuition','REVENUE')");
+        q.execute("INSERT INTO finance.fee_structure VALUES('"+t+"','"+fs+"','"+g+"',1,'INR','PUBLISHED')");
+        q.execute("INSERT INTO finance.installment VALUES('"+t+"','"+fi+"','"+fs+"','"+h+"','2027-05-01',2000)");
+        q.execute("INSERT INTO finance.fee_account VALUES('"+t+"','"+a+"','"+n+"','INR')");
+        q.execute("INSERT INTO finance.demand VALUES('"+t+"','"+d+"','"+a+"','"+fi+"',2000,'2027-05-01')");
+        q.execute("INSERT INTO finance.payment(tenant_id,id,account_id,currency,amount,idempotency_key,provider,provider_account,status) VALUES('"+t+"','"+p+"','"+a+"','INR',1000,'P"+i+"','TEST','A','SETTLED')");
+        q.execute("INSERT INTO finance.allocation VALUES('"+t+"','"+p+"','"+d+"','"+a+"',800)");
+        return new Target(t,p);
+    }
+
     @Test void committedUpdates() throws Exception {
+        String p;
+        try(var c=connect();var q=c.createStatement();var rs=q.executeQuery("SELECT payment_id FROM finance.allocation WHERE tenant_id='"+TENANT+"'")) {
+            assertTrue(rs.next()); p=rs.getString(1); assertFalse(rs.next());
+        }
+        runWorkload("hot_row",Collections.nCopies(8,new Target(TENANT,p)));
+    }
+
+    private void runWorkload(String scenario,List<Target> targets) throws Exception {
         // Disposable legacy fixture; run only in the isolated validation database.
         for (int workers : new int[]{1,2,4,8}) {
             var ready = new CountDownLatch(workers);
@@ -22,6 +67,7 @@ class FinancialWorkloadTest {
             try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
                 List<Future<List<Double>>> futures = new ArrayList<>();
                 for (int w=0; w<workers; w++) {
+                    Target target=targets.get(w);
                     futures.add(pool.submit(() -> {
                         List<Double> samples = new ArrayList<>();
                         try (var c=connect(); var q=c.createStatement()) {
@@ -32,8 +78,8 @@ class FinancialWorkloadTest {
                             for (int i=0; i<20; i++) {
                                 long began=System.nanoTime();
                                 try {
-                                    q.execute("SELECT set_config('app.tenant_id','"+TENANT+"',true)");
-                                    assertEquals(1,q.executeUpdate("UPDATE finance.allocation SET amount=CASE WHEN amount=800 THEN 801 ELSE 800 END WHERE tenant_id='"+TENANT+"'"));
+                                    q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
+                                    assertEquals(1,q.executeUpdate("UPDATE finance.allocation SET amount=CASE WHEN amount=800 THEN 801 ELSE 800 END WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"'"));
                                     c.commit();
                                     samples.add((System.nanoTime()-began)/1_000_000.0);
                                 } catch (Exception | AssertionError e) {
@@ -54,14 +100,14 @@ class FinancialWorkloadTest {
                 double seconds=(System.nanoTime()-began)/1_000_000_000.0;
                 Collections.sort(samples);
                 assertEquals(workers*20,samples.size());
-                System.out.printf(Locale.ROOT,"WORKLOAD: workers=%d commits=%d p50_ms=%.3f p95_ms=%.3f commits_per_second=%.3f%n",
-                    workers,samples.size(),samples.get((int)Math.ceil(samples.size()*0.50)-1),
+                System.out.printf(Locale.ROOT,"WORKLOAD: scenario=%s workers=%d commits=%d p50_ms=%.3f p95_ms=%.3f commits_per_second=%.3f%n",
+                    scenario,workers,samples.size(),samples.get((int)Math.ceil(samples.size()*0.50)-1),
                     samples.get((int)Math.ceil(samples.size()*0.95)-1),samples.size()/seconds);
             }
         }
-        try (var c=connect();var q=c.createStatement()) {
-            q.execute("SELECT set_config('app.tenant_id','"+TENANT+"',false)");
-            try(var rs=q.executeQuery("SELECT count(*),min(amount),max(amount) FROM finance.allocation WHERE tenant_id='"+TENANT+"'")) {
+        for(Target target:new HashSet<>(targets)) try (var c=connect();var q=c.createStatement()) {
+            q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',false)");
+            try(var rs=q.executeQuery("SELECT count(*),min(amount),max(amount) FROM finance.allocation WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"'")) {
                 assertTrue(rs.next());
                 assertEquals(1,rs.getInt(1));
                 assertEquals(800,rs.getInt(2));
