@@ -112,7 +112,7 @@ jobs:
           for log in pathlib.Path('validation-logs').glob('*.log'):
               ids.extend(map(int, re.findall(r'(?m)(?:NOTICE:\s+|^)PASS: DB-T(\d+)', log.read_text())))
           counts = collections.Counter(ids)
-          expected = set(range(313, 790))
+          expected = set(range(313, 796))
           missing = sorted(expected - counts.keys())
           extra = sorted(counts.keys() - expected)
           duplicate = sorted(k for k,v in counts.items() if v != 1)
@@ -120,7 +120,7 @@ jobs:
               raise SystemExit(f'Regression inventory mismatch: missing={missing}, extra={extra}, duplicate={duplicate}')
           print(f'Verified {len(counts)} distinct regression IDs')
           PY
-          echo '477 automated cases (DB-T313–789); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
+          echo '483 automated cases (DB-T313–795); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload validation logs
         if: always()
         uses: actions/upload-artifact@v4
