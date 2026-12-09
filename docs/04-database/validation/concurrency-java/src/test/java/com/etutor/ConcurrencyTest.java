@@ -100,7 +100,7 @@ class ConcurrencyTest {
             "SELECT count(*) FROM finance.reconciliation_item WHERE tenant_id='"+t+"' AND external_reference='REF'");
     }
     @Test void financialAllocationRaces() throws Exception {
-        for(int scenario=0;scenario<3;scenario++) {
+        for(int scenario=0;scenario<6;scenario++) {
             UUID t=UUID.randomUUID(), b=UUID.randomUUID(), y=UUID.randomUUID(), p=UUID.randomUUID(), g=UUID.randomUUID(), st=UUID.randomUUID(), n=UUID.randomUUID(), a=UUID.randomUUID(), h=UUID.randomUUID(), fs=UUID.randomUUID(), m=UUID.randomUUID();
             UUID[] installment={UUID.randomUUID(),UUID.randomUUID()}, demand={UUID.randomUUID(),UUID.randomUUID()}, pay={UUID.randomUUID(),UUID.randomUUID()};
             try(var c=connect();var q=c.createStatement()) {
@@ -120,6 +120,16 @@ class ConcurrencyTest {
                     q.execute("INSERT INTO finance.demand VALUES('"+t+"','"+demand[i]+"','"+a+"','"+installment[i]+"',100,'2027-05-01')");
                     q.execute("INSERT INTO finance.payment(tenant_id,id,account_id,currency,amount,idempotency_key,provider,provider_account,status) VALUES('"+t+"','"+pay[i]+"','"+a+"','INR',100,'P"+i+"','TEST','A','SETTLED')");
                 }
+                if(scenario>=4) {
+                    UUID provider=UUID.randomUUID(), scheme=UUID.randomUUID(), budget=UUID.randomUUID(), application=UUID.randomUUID(), award=UUID.randomUUID(), checker=UUID.randomUUID();
+                    q.execute("INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES('"+t+"','"+checker+"','test','checker','ACTIVE')");
+                    q.execute("INSERT INTO finance.scholarship_provider VALUES('"+t+"','"+provider+"','GOV','Government','GOVERNMENT')");
+                    q.execute("INSERT INTO finance.scholarship_scheme VALUES('"+t+"','"+scheme+"','"+provider+"','MERIT',1,'Merit','{}','ACTIVE')");
+                    q.execute("INSERT INTO finance.scholarship_budget VALUES('"+t+"','"+budget+"','"+scheme+"','"+y+"','INR',1000)");
+                    q.execute("INSERT INTO finance.scholarship_application(tenant_id,id,scheme_id,enrollment_id,requested_by,status,reviewed_by) VALUES('"+t+"','"+application+"','"+scheme+"','"+n+"','"+m+"','APPROVED','"+checker+"')");
+                    q.execute("INSERT INTO finance.scholarship_award VALUES('"+t+"','"+award+"','"+application+"','"+scheme+"','"+n+"','"+budget+"','INR',100,'ACTIVE')");
+                    q.execute("INSERT INTO finance.scholarship_disbursement(tenant_id,id,award_id,enrollment_id,currency,amount,idempotency_key,method,status,settled_at) VALUES('"+t+"','"+pay[1]+"','"+award+"','"+n+"','INR',100,'D1','FEE_CREDIT','SETTLED',now())");
+                }
             }
             String first="INSERT INTO finance.allocation VALUES('"+t+"','"+pay[0]+"','"+demand[0]+"','"+a+"',60)";
             String second=switch(scenario) {
@@ -127,6 +137,16 @@ class ConcurrencyTest {
                 case 1 -> "INSERT INTO finance.allocation VALUES('"+t+"','"+pay[1]+"','"+demand[0]+"','"+a+"',60)";
                 default -> "INSERT INTO finance.refund_request(tenant_id,id,payment_id,amount,requested_by,status) VALUES('"+t+"',gen_random_uuid(),'"+pay[0]+"',60,'"+m+"','REQUESTED')";
             };
+            if(scenario>=3) {
+                String allocation=first;
+                String rival=scenario==3?second:"INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) VALUES('"+t+"','"+pay[1]+"','"+n+"','INR','"+a+"','"+demand[0]+"',60)";
+                boolean reverse=scenario!=4;
+                String winner=reverse?(scenario==3?"finance.refund_request":"finance.scholarship_fee_credit"):"finance.allocation";
+                String loser=reverse?"finance.allocation":"finance.scholarship_fee_credit";
+                compete(784+scenario*2,reverse?rival:allocation,reverse?allocation:rival,"23514",
+                    "SELECT count(*) FROM "+winner+" WHERE tenant_id='"+t+"' AND amount=60 AND NOT EXISTS(SELECT 1 FROM "+loser+" WHERE tenant_id='"+t+"')");
+                continue;
+            }
             compete(784+scenario*2,first,second,"23514",
                 "SELECT count(*) FROM finance.allocation WHERE tenant_id='"+t+"' AND payment_id='"+pay[0]+"' AND demand_id='"+demand[0]+"' AND amount=60 AND (SELECT count(*) FROM finance.allocation WHERE tenant_id='"+t+"')=1 AND NOT EXISTS(SELECT 1 FROM finance.refund_request WHERE tenant_id='"+t+"')");
         }
