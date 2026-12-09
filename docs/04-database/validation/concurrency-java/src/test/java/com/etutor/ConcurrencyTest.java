@@ -18,6 +18,28 @@ class ConcurrencyTest {
             statement.execute();
         }
     }
+    @Test void idempotencyClaims() throws Exception {
+        UUID t=UUID.randomUUID(), a=UUID.randomUUID();
+        String role="idem_race_"+UUID.randomUUID().toString().replace("-","");
+        try(var c=connect();var q=c.createStatement()) {
+            q.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
+            q.execute("INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES('"+t+"','"+a+"','test','actor','ACTIVE')");
+            q.execute("CREATE ROLE "+role+" NOLOGIN NOSUPERUSER NOBYPASSRLS");
+            try {
+                q.execute("GRANT USAGE ON SCHEMA integration TO "+role);
+                q.execute("GRANT SELECT,INSERT ON integration.idempotency_request TO "+role);
+                for(int i=0;i<2;i++) {
+                    String key="K"+i;
+                    String claim="INSERT INTO integration.idempotency_request(tenant_id,actor_id,operation,idempotency_key,request_hash) VALUES('"+t+"','"+a+"','PAY','"+key+"',decode(repeat('ab',32),'hex'))";
+                    compete(t,850+i*2,claim,claim,i==0?"23505":"00000",
+                        "SELECT count(*) FROM integration.idempotency_request WHERE tenant_id='"+t+"' AND idempotency_key='"+key+"'",i==1,Connection.TRANSACTION_READ_COMMITTED,role);
+                }
+            } finally {
+                q.execute("DROP OWNED BY "+role);
+                q.execute("DROP ROLE "+role);
+            }
+        }
+    }
     @Test void duplicateBranch() throws Exception {
         UUID tenant = UUID.randomUUID();
         try (var c = connect()) {
