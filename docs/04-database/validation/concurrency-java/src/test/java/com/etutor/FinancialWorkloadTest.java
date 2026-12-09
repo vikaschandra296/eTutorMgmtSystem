@@ -26,6 +26,20 @@ class FinancialWorkloadTest {
         }
         runWorkload("same_tenant",same);
         runWorkload("different_tenants",separate);
+        String role="workload_"+UUID.randomUUID().toString().replace("-","");
+        try(var c=connect();var q=c.createStatement()) {
+            q.execute("CREATE ROLE "+role+" NOLOGIN NOSUPERUSER NOBYPASSRLS");
+            try {
+                q.execute("GRANT USAGE ON SCHEMA finance TO "+role);
+                q.execute("GRANT SELECT ON finance.allocation TO "+role);
+                q.execute("GRANT UPDATE(amount) ON finance.allocation TO "+role);
+                runWorkload("restricted_same_tenant",same,role,1000);
+                runWorkload("restricted_different_tenants",separate,role,1000);
+            } finally {
+                q.execute("DROP OWNED BY "+role);
+                q.execute("DROP ROLE "+role);
+            }
+        }
     }
 
     private Target fixture(Statement q, String existing, int i) throws SQLException {
@@ -60,7 +74,11 @@ class FinancialWorkloadTest {
     }
 
     private void runWorkload(String scenario,List<Target> targets) throws Exception {
-        // Disposable legacy fixture; run only in the isolated validation database.
+        runWorkload(scenario,targets,null,20);
+    }
+
+    private void runWorkload(String scenario,List<Target> targets,String role,int iterations) throws Exception {
+        // Disposable fixtures; run only in the isolated validation database.
         for (int workers : new int[]{1,2,4,8}) {
             var ready = new CountDownLatch(workers);
             var start = new CountDownLatch(1);
@@ -72,10 +90,19 @@ class FinancialWorkloadTest {
                         List<Double> samples = new ArrayList<>();
                         try (var c=connect(); var q=c.createStatement()) {
                             q.execute("SET statement_timeout='15s'");
+                            if(role!=null) {
+                                q.execute("SET ROLE "+role);
+                                try(var rs=q.executeQuery("SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user")) {
+                                    assertTrue(rs.next());
+                                    assertEquals(role,rs.getString(1));
+                                    assertFalse(rs.getBoolean(2));
+                                    assertFalse(rs.getBoolean(3));
+                                }
+                            }
                             c.setAutoCommit(false);
                             ready.countDown();
                             if (!start.await(30, TimeUnit.SECONDS)) throw new TimeoutException("start");
-                            for (int i=0; i<20; i++) {
+                            for (int i=0; i<iterations; i++) {
                                 long began=System.nanoTime();
                                 try {
                                     q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
@@ -96,10 +123,10 @@ class FinancialWorkloadTest {
                 start.countDown();
                 assertTrue(allReady,"workers ready");
                 List<Double> samples=new ArrayList<>();
-                for (var f:futures) samples.addAll(f.get(120,TimeUnit.SECONDS));
+                for (var f:futures) samples.addAll(f.get(300,TimeUnit.SECONDS));
                 double seconds=(System.nanoTime()-began)/1_000_000_000.0;
                 Collections.sort(samples);
-                assertEquals(workers*20,samples.size());
+                assertEquals(workers*iterations,samples.size());
                 System.out.printf(Locale.ROOT,"WORKLOAD: scenario=%s workers=%d commits=%d p50_ms=%.3f p95_ms=%.3f commits_per_second=%.3f%n",
                     scenario,workers,samples.size(),samples.get((int)Math.ceil(samples.size()*0.50)-1),
                     samples.get((int)Math.ceil(samples.size()*0.95)-1),samples.size()/seconds);
