@@ -18,6 +18,27 @@ class ConcurrencyTest {
             statement.execute();
         }
     }
+    @Test void consumerInboxClaims() throws Exception {
+        UUID t=UUID.randomUUID();
+        String role="inbox_race_"+UUID.randomUUID().toString().replace("-","");
+        try(var c=connect();var q=c.createStatement()) {
+            q.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
+            q.execute("CREATE ROLE "+role+" NOLOGIN NOSUPERUSER NOBYPASSRLS");
+            try {
+                q.execute("GRANT USAGE ON SCHEMA integration TO "+role);
+                q.execute("GRANT SELECT,INSERT ON integration.consumer_inbox TO "+role);
+                for(int i=0;i<2;i++) {
+                    UUID e=UUID.randomUUID();
+                    String claim="INSERT INTO integration.consumer_inbox(tenant_id,consumer_name,event_id,event_hash) VALUES('"+t+"','billing','"+e+"',decode(repeat('ab',32),'hex'))";
+                    compete(t,874+i*2,claim,claim,i==0?"23505":"00000",
+                        "SELECT count(*) FROM integration.consumer_inbox WHERE tenant_id='"+t+"' AND consumer_name='billing' AND event_id='"+e+"'",i==1,Connection.TRANSACTION_READ_COMMITTED,role);
+                }
+            } finally {
+                q.execute("DROP OWNED BY "+role);
+                q.execute("DROP ROLE "+role);
+            }
+        }
+    }
     @Test void idempotencyClaims() throws Exception {
         UUID t=UUID.randomUUID(), a=UUID.randomUUID();
         String role="idem_race_"+UUID.randomUUID().toString().replace("-","");
