@@ -46,5 +46,29 @@ BEGIN
  EXCEPTION WHEN unique_violation THEN NULL;
  END;
  RAISE NOTICE 'PASS: DB-T672 duplicate active enrollment rejected';
-END $$;
+ INSERT INTO admission.application(tenant_id,id,branch_id,group_id,application_no,applicant_name,status) VALUES(t,gen_random_uuid(),b,g,'A1','Applicant','DRAFT');
+ RAISE NOTICE 'PASS: DB-T673 admission creation';
+ BEGIN
+ INSERT INTO admission.application(tenant_id,id,branch_id,group_id,application_no,applicant_name,status) VALUES(t,gen_random_uuid(),b,g,'A1','Duplicate','DRAFT');
+ RAISE EXCEPTION 'Duplicate application accepted';
+ EXCEPTION WHEN unique_violation THEN NULL;
+ END;
+ RAISE NOTICE 'PASS: DB-T674 duplicate application rejected';
+ INSERT INTO finance.fee_account(tenant_id,id,enrollment_id,currency) VALUES(t,gen_random_uuid(),n,'INR');
+ RAISE NOTICE 'PASS: DB-T675 fee account creation';
+ BEGIN
+ INSERT INTO finance.fee_account(tenant_id,id,enrollment_id,currency) VALUES(t,gen_random_uuid(),n,'INR');
+ RAISE EXCEPTION 'Duplicate fee account accepted';
+ EXCEPTION WHEN unique_violation THEN NULL;
+ END;
+ RAISE NOTICE 'PASS: DB-T676 duplicate fee account rejected';
+ INSERT INTO examination.grading_scheme(tenant_id,id,code,revision,status) VALUES(t,gen_random_uuid(),'GRADE',1,'DRAFT');
+ RAISE NOTICE 'PASS: DB-T677 grading scheme creation';
+ BEGIN
+ INSERT INTO examination.grading_scheme(tenant_id,id,code,revision,status) VALUES(t,gen_random_uuid(),'GRADE',0,'DRAFT');
+ RAISE EXCEPTION 'Invalid revision accepted';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ RAISE NOTICE 'PASS: DB-T678 invalid grading revision rejected';
+END $;
 ROLLBACK;
