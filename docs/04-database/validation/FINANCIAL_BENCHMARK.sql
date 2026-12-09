@@ -32,7 +32,7 @@ EXPLAIN (ANALYZE, BUFFERS) SELECT d.id, (SELECT coalesce(sum(a.amount),0) FROM f
 -- Controlled comparison on populated allocation and refund tables.
 -- V036 is present for the initial benchmark; temporarily remove it for historical comparison.
 -- Transaction rollback restores the permanent index.
-DROP INDEX finance.refund_request_eligible_payment_idx, finance.allocation_tenant_demand_idx;
+DROP INDEX finance.refund_request_eligible_payment_idx, finance.allocation_tenant_demand_idx, finance.scholarship_credit_tenant_demand_idx;
 DO $$
 DECLARE t uuid:='00000000-0000-4000-8000-000000000032'; a uuid; d uuid; p uuid; m uuid; phase text; started timestamptz; samples numeric[]; i integer;
 BEGIN
