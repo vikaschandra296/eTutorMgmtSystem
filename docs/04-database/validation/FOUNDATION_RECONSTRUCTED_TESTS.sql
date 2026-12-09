@@ -13,6 +13,19 @@ DECLARE
  a uuid := gen_random_uuid();
  z uuid := gen_random_uuid();
  k uuid := gen_random_uuid();
+ lc uuid := gen_random_uuid();
+ lt uuid := gen_random_uuid();
+ cp uuid := gen_random_uuid();
+ lp uuid := gen_random_uuid();
+ lm uuid := gen_random_uuid();
+ v uuid := gen_random_uuid();
+ rt uuid := gen_random_uuid();
+ sp uuid := gen_random_uuid();
+ h uuid := gen_random_uuid();
+ rm uuid := gen_random_uuid();
+ bd uuid := gen_random_uuid();
+ ac uuid := gen_random_uuid();
+ eq uuid := gen_random_uuid();
  actual text;
 BEGIN
  INSERT INTO platform.tenant(id,slug,display_name,status) VALUES(t,'test-'||t,'Regression','ACTIVE');
