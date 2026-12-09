@@ -30,6 +30,9 @@ END $$;
 EXPLAIN (ANALYZE, BUFFERS) SELECT p.id, (SELECT coalesce(sum(a.amount),0) FROM finance.allocation a WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id), (SELECT coalesce(sum(r.amount),0) FROM finance.refund_request r WHERE r.tenant_id=p.tenant_id AND r.payment_id=p.id AND r.status IN ('REQUESTED','APPROVED','SETTLED')) FROM finance.payment p WHERE p.tenant_id='00000000-0000-4000-8000-000000000032';
 EXPLAIN (ANALYZE, BUFFERS) SELECT d.id, (SELECT coalesce(sum(a.amount),0) FROM finance.allocation a WHERE a.tenant_id=d.tenant_id AND a.demand_id=d.id), (SELECT coalesce(sum(c.amount),0) FROM finance.scholarship_fee_credit c WHERE c.tenant_id=d.tenant_id AND c.demand_id=d.id) FROM finance.demand d WHERE d.tenant_id='00000000-0000-4000-8000-000000000032';
 -- Controlled comparison on populated allocation and refund tables.
+-- V036 is present for the initial benchmark; temporarily remove it for historical comparison.
+-- Transaction rollback restores the permanent index.
+DROP INDEX finance.refund_request_eligible_payment_idx;
 DO $$
 DECLARE t uuid:='00000000-0000-4000-8000-000000000032'; a uuid; d uuid; p uuid; m uuid; phase text; started timestamptz; samples numeric[]; i integer;
 BEGIN
