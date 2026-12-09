@@ -100,7 +100,7 @@ class ConcurrencyTest {
             "SELECT count(*) FROM finance.reconciliation_item WHERE tenant_id='"+t+"' AND external_reference='REF'");
     }
     @Test void financialAllocationRaces() throws Exception {
-        for(int scenario=0;scenario<6;scenario++) {
+        for(int scenario=0;scenario<9;scenario++) {
             UUID t=UUID.randomUUID(), b=UUID.randomUUID(), y=UUID.randomUUID(), p=UUID.randomUUID(), g=UUID.randomUUID(), st=UUID.randomUUID(), n=UUID.randomUUID(), a=UUID.randomUUID(), h=UUID.randomUUID(), fs=UUID.randomUUID(), m=UUID.randomUUID();
             UUID[] installment={UUID.randomUUID(),UUID.randomUUID()}, demand={UUID.randomUUID(),UUID.randomUUID()}, pay={UUID.randomUUID(),UUID.randomUUID()};
             try(var c=connect();var q=c.createStatement()) {
@@ -120,7 +120,7 @@ class ConcurrencyTest {
                     q.execute("INSERT INTO finance.demand VALUES('"+t+"','"+demand[i]+"','"+a+"','"+installment[i]+"',100,'2027-05-01')");
                     q.execute("INSERT INTO finance.payment(tenant_id,id,account_id,currency,amount,idempotency_key,provider,provider_account,status) VALUES('"+t+"','"+pay[i]+"','"+a+"','INR',100,'P"+i+"','TEST','A','SETTLED')");
                 }
-                if(scenario>=4) {
+                if(scenario==4 || scenario==5) {
                     UUID provider=UUID.randomUUID(), scheme=UUID.randomUUID(), budget=UUID.randomUUID(), application=UUID.randomUUID(), award=UUID.randomUUID(), checker=UUID.randomUUID();
                     q.execute("INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES('"+t+"','"+checker+"','test','checker','ACTIVE')");
                     q.execute("INSERT INTO finance.scholarship_provider VALUES('"+t+"','"+provider+"','GOV','Government','GOVERNMENT')");
@@ -137,6 +137,19 @@ class ConcurrencyTest {
                 case 1 -> "INSERT INTO finance.allocation VALUES('"+t+"','"+pay[1]+"','"+demand[0]+"','"+a+"',60)";
                 default -> "INSERT INTO finance.refund_request(tenant_id,id,payment_id,amount,requested_by,status) VALUES('"+t+"',gen_random_uuid(),'"+pay[0]+"',60,'"+m+"','REQUESTED')";
             };
+            if(scenario>=6) {
+                String reduction="UPDATE finance.payment SET amount=50 WHERE tenant_id='"+t+"' AND id='"+pay[0]+"'";
+                String allocationCount="SELECT count(*) FROM finance.allocation WHERE tenant_id='"+t+"' AND amount=60";
+                if(scenario==6) {
+                    compete(796,first,reduction,"23514",allocationCount+" AND EXISTS(SELECT 1 FROM finance.payment WHERE tenant_id='"+t+"' AND id='"+pay[0]+"' AND amount=100)");
+                } else if(scenario==7) {
+                    compete(798,reduction,first,"23514","SELECT count(*) FROM finance.payment WHERE tenant_id='"+t+"' AND id='"+pay[0]+"' AND amount=50 AND NOT EXISTS(SELECT 1 FROM finance.allocation WHERE tenant_id='"+t+"')");
+                } else {
+                    String competing="INSERT INTO finance.allocation VALUES('"+t+"','"+pay[0]+"','"+demand[1]+"','"+a+"',60)";
+                    compete(800,first,competing,"00000",allocationCount+" AND demand_id='"+demand[1]+"' AND NOT EXISTS(SELECT 1 FROM finance.allocation WHERE tenant_id='"+t+"' AND demand_id='"+demand[0]+"')",true);
+                }
+                continue;
+            }
             if(scenario>=3) {
                 String allocation=first;
                 String rival=scenario==3?second:"INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) VALUES('"+t+"','"+pay[1]+"','"+n+"','INR','"+a+"','"+demand[0]+"',60)";
@@ -155,6 +168,9 @@ class ConcurrencyTest {
         compete(id, insert, insert, expected, countSql);
     }
     void compete(int id, String insert, String competingInsert, String expected, String countSql) throws Exception {
+        compete(id,insert,competingInsert,expected,countSql,false);
+    }
+    void compete(int id, String insert, String competingInsert, String expected, String countSql, boolean rollbackWinner) throws Exception {
         try (var observer = connect(); var first = connect(); var second = connect();
              var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             first.setAutoCommit(false);
@@ -177,7 +193,7 @@ class ConcurrencyTest {
                     Thread.sleep(100);
                 }
                 assertTrue(blocked, "Competitor must wait on a database lock");
-                first.commit();
+                if(rollbackWinner) first.rollback(); else first.commit();
                 assertEquals(expected, result.get(20, TimeUnit.SECONDS));
                 System.out.println("PASS: DB-T" + id);
                 try (var rows = observer.createStatement().executeQuery(countSql)) {
