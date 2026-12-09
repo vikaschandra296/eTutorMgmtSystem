@@ -36,9 +36,11 @@ class FinancialWorkloadTest {
                 runWorkload("restricted_same_tenant",same,role,1000);
                 runWorkload("restricted_different_tenants",separate,role,1000);
                 populate(same,separate,0,100);
+                profile(same.getFirst(),100);
                 runWorkload("populated_same_tenant",same,role,100);
                 runWorkload("populated_different_tenants",separate,role,100);
                 populate(same,separate,100,1000);
+                profile(same.getFirst(),1000);
                 runWorkload("medium_same_tenant",same,role,100);
                 runWorkload("medium_different_tenants",separate,role,100);
             } finally {
@@ -68,6 +70,30 @@ class FinancialWorkloadTest {
                     stmt.execute("ANALYZE finance.allocation");
                 }
 
+    }
+
+    private void profile(Target target,int size) throws SQLException {
+        String[] queries={
+            "SELECT 1 FROM finance.payment p CROSS JOIN LATERAL (SELECT coalesce(sum(a.amount),0) AS total FROM finance.allocation a WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id) a CROSS JOIN LATERAL (SELECT coalesce(sum(r.amount),0) AS total FROM finance.refund_request r WHERE r.tenant_id=p.tenant_id AND r.payment_id=p.id AND r.status IN ('REQUESTED','APPROVED','SETTLED')) r WHERE p.tenant_id=?::uuid AND (a.total+r.total>p.amount OR (p.status<>'SETTLED' AND a.total+r.total>0)) LIMIT 1",
+            "SELECT 1 FROM finance.demand d CROSS JOIN LATERAL (SELECT coalesce(sum(a.amount),0) AS total FROM finance.allocation a WHERE a.tenant_id=d.tenant_id AND a.demand_id=d.id) a CROSS JOIN LATERAL (SELECT coalesce(sum(c.amount),0) AS total FROM finance.scholarship_fee_credit c WHERE c.tenant_id=d.tenant_id AND c.demand_id=d.id) c WHERE d.tenant_id=?::uuid AND a.total+c.total>d.amount LIMIT 1",
+            "SELECT 1 FROM finance.scholarship_disbursement d CROSS JOIN LATERAL (SELECT coalesce(sum(c.amount),0) AS total FROM finance.scholarship_fee_credit c WHERE c.tenant_id=d.tenant_id AND c.disbursement_id=d.id) c WHERE d.tenant_id=?::uuid AND (c.total>d.amount OR (c.total>0 AND (d.status<>'SETTLED' OR d.method<>'FEE_CREDIT'))) LIMIT 1"
+        };
+        String[] names={"payment","demand","scholarship"};
+        try(var c=connect();var q=c.createStatement()) {
+            q.execute("SET ROLE etutor_financial_guard_owner");
+            c.setAutoCommit(false);
+            q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
+            for(int i=0;i<queries.length;i++) {
+                try(var p=c.prepareStatement("EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) "+queries[i])) {
+                    p.setString(1,target.tenant());
+                    System.out.printf("PROFILE: accounts=%d check=%s%n",size,names[i]);
+                    try(var rs=p.executeQuery()) {
+                        while(rs.next()) System.out.println(rs.getString(1));
+                    }
+                }
+            }
+            c.rollback();
+        }
     }
 
     private Target fixture(Statement q, String existing, int i) throws SQLException {
