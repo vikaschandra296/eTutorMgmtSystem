@@ -26,4 +26,7 @@ BEGIN
    (SELECT round(max(v),3) FROM unnest(samples) v);
  END LOOP;
 END $$;
+-- Inspect representative aggregate access paths with the largest fixture still present.
+EXPLAIN (ANALYZE, BUFFERS) SELECT p.id, (SELECT coalesce(sum(a.amount),0) FROM finance.allocation a WHERE a.tenant_id=p.tenant_id AND a.payment_id=p.id), (SELECT coalesce(sum(r.amount),0) FROM finance.refund_request r WHERE r.tenant_id=p.tenant_id AND r.payment_id=p.id AND r.status IN ('REQUESTED','APPROVED','SETTLED')) FROM finance.payment p WHERE p.tenant_id='00000000-0000-4000-8000-000000000032';
+EXPLAIN (ANALYZE, BUFFERS) SELECT d.id, (SELECT coalesce(sum(a.amount),0) FROM finance.allocation a WHERE a.tenant_id=d.tenant_id AND a.demand_id=d.id), (SELECT coalesce(sum(c.amount),0) FROM finance.scholarship_fee_credit c WHERE c.tenant_id=d.tenant_id AND c.demand_id=d.id) FROM finance.demand d WHERE d.tenant_id='00000000-0000-4000-8000-000000000032';
 ROLLBACK;
