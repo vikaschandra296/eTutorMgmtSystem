@@ -91,11 +91,15 @@ jobs:
         run: |
           set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/RLS_RESTRICTED_ROLE_TESTS.sql 2>&1 | tee validation-logs/rls-restricted.log
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Multi-session concurrency probe
         shell: bash
         run: |
           set -euo pipefail
-          python3 docs/04-database/validation/concurrency_probe.py | tee validation-logs/concurrency.log
+          mvn -B -ntp -f docs/04-database/validation/concurrency-java/pom.xml test | tee validation-logs/concurrency.log
       - name: Verify exact regression inventory
         shell: bash
         run: |
