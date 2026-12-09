@@ -75,6 +75,30 @@ class ConcurrencyTest {
             compete(750+2*conflict, first, second, "23P01", "SELECT count(*) FROM academic.timetable_slot WHERE tenant_id='"+t+"'");
         }
     }
+    @Test void journalPostingRaces() throws Exception {
+        for(int scenario=0;scenario<2;scenario++) {
+            UUID t=UUID.randomUUID(), m=UUID.randomUUID(), q=UUID.randomUUID(), a=UUID.randomUUID(), b=UUID.randomUUID(), j=UUID.randomUUID();
+            try(var c=connect();var st=c.createStatement()) {
+                st.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
+                st.execute("INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES('"+t+"','"+m+"','test','maker','ACTIVE'),('"+t+"','"+q+"','test','checker','ACTIVE')");
+                st.execute("INSERT INTO finance.ledger_account VALUES('"+t+"','"+a+"','CASH','Cash','ASSET','INR'),('"+t+"','"+b+"','REV','Revenue','REVENUE','INR')");
+                st.execute("INSERT INTO finance.journal(tenant_id,id,currency,reference,effective_on,created_by) VALUES('"+t+"','"+j+"','INR','J1',current_date,'"+m+"')");
+                st.execute("INSERT INTO finance.journal_line VALUES('"+t+"','"+j+"',1,'"+a+"','INR',100,0),('"+t+"','"+j+"',2,'"+b+"','INR',0,100)");
+            }
+            String post="UPDATE finance.journal SET status='POSTED',posted_by='"+q+"',posted_at=now() WHERE tenant_id='"+t+"' AND id='"+j+"'";
+            String edit="UPDATE finance.journal_line SET debit=200 WHERE tenant_id='"+t+"' AND journal_id='"+j+"' AND line_no=1";
+            compete(756+scenario*2,post,scenario==0?post:edit,"23514",
+                "SELECT count(*) FROM finance.journal WHERE tenant_id='"+t+"' AND id='"+j+"' AND status='POSTED' AND (SELECT count(*) FROM finance.journal_line WHERE tenant_id='"+t+"' AND journal_id='"+j+"')=2 AND (SELECT sum(debit-credit) FROM finance.journal_line WHERE tenant_id='"+t+"' AND journal_id='"+j+"')=0");
+        }
+    }
+    @Test void duplicateReconciliation() throws Exception {
+        UUID t=UUID.randomUUID();
+        try(var c=connect();var st=c.createStatement()) {
+            st.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
+        }
+        compete(760,"INSERT INTO finance.reconciliation_item(tenant_id,id,provider,provider_account,external_reference,currency,amount,received_at) VALUES('"+t+"',gen_random_uuid(),'TEST','ACCOUNT','REF','INR',100,now())","23505",
+            "SELECT count(*) FROM finance.reconciliation_item WHERE tenant_id='"+t+"' AND external_reference='REF'");
+    }
     void compete(int id, String insert, String expected, String countSql) throws Exception {
         compete(id, insert, insert, expected, countSql);
     }
