@@ -44,8 +44,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 32
-          for version in $(seq -w 1 32); do
+          test "${#files[@]}" -eq 33
+          for version in $(seq -w 1 33); do
             matches=(docs/04-database/DB_MIGRATIONS/V0${version}__*.sql)
             test "${#matches[@]}" -eq 1
           done
