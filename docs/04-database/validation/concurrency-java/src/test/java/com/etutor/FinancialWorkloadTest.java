@@ -42,7 +42,7 @@ class FinancialWorkloadTest {
                 runWorkload("populated_different_tenants",separate,role,100);
                 populate(same,separate,100,1000);
                 populateBenefits(same,separate);
-                System.out.println("CREDIT_INDEX_PHASE: baseline");
+                System.out.println("CREDIT_INDEX_PHASE: permanent_v039");
                 profile(same.getFirst(),1000);
                 profileTargeted(same.getFirst(),1000);
                 runWorkload("medium_same_tenant",same,role,100);
@@ -54,37 +54,11 @@ class FinancialWorkloadTest {
                     runWorkload(table+"_different_tenants",separate,role,100,table);
                 }
                 q.execute("GRANT INSERT, DELETE ON finance.scholarship_fee_credit TO "+role);
-                // Balanced ABBA / BAAB sequence; longer fixed-count samples.
-                boolean indexed=false;
-                try {
-                    boolean[] sequence={false,true,true,false,true,false,false,true};
-                    for(int round=0;round<sequence.length;round++) {
-                        if(sequence[round]!=indexed) {
-                            q.execute(sequence[round]?"CREATE INDEX workload_credit_demand_idx ON finance.scholarship_fee_credit(tenant_id,demand_id)":"DROP INDEX finance.workload_credit_demand_idx");
-                            indexed=sequence[round];
-                            q.execute("ANALYZE finance.scholarship_fee_credit");
-                        }
-                        String phase="credit_round_"+round+(indexed?"_indexed":"_baseline");
-                        System.out.println("CREDIT_INDEX_PHASE: "+phase);
-                        profile(same.getFirst(),1000);
-                        profileTargeted(same.getFirst(),1000);
-                        creditIndexWorkloads(same,separate,role,phase);
-                        creditChurn(same.getFirst(),role,phase);
-                    }
-                } finally {
-                    if(indexed) q.execute("DROP INDEX finance.workload_credit_demand_idx");
-                }
+                creditChurn(same.getFirst(),role,"permanent_v039");
             } finally {
                 q.execute("DROP OWNED BY "+role);
                 q.execute("DROP ROLE "+role);
             }
-        }
-    }
-
-    private void creditIndexWorkloads(List<Target> same,List<Target> separate,String role,String phase) throws Exception {
-        for(String table:List.of("allocation","refund_request","scholarship_fee_credit")) {
-            runWorkload(phase+"_"+table+"_same_tenant",same,role,400,table);
-            runWorkload(phase+"_"+table+"_different_tenants",separate,role,400,table);
         }
     }
 
@@ -268,7 +242,7 @@ class FinancialWorkloadTest {
     private void runWorkload(String scenario,List<Target> targets,String role,int iterations,String table) throws Exception {
         int amount=table.equals("allocation")?800:table.equals("refund_request")?100:400;
         // Disposable fixtures; run only in the isolated validation database.
-        for (int workers : scenario.startsWith("credit_round_")?new int[]{8}:new int[]{1,2,4,8}) {
+        for (int workers : new int[]{1,2,4,8}) {
             var ready = new CountDownLatch(workers);
             var start = new CountDownLatch(1);
             try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -313,18 +287,6 @@ class FinancialWorkloadTest {
                 start.countDown();
                 assertTrue(allReady,"workers ready");
                 List<Double> samples=new ArrayList<>();
-                long lockSamples=0, activeSamples=0;
-                if(scenario.startsWith("credit_round_")) {
-                    try(var observer=connect();var oq=observer.createStatement()) {
-                        while(futures.stream().anyMatch(f->!f.isDone())) {
-                            try(var rs=oq.executeQuery("SELECT count(*) FILTER (WHERE wait_event_type='Lock'),count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='active'")) {
-                                assertTrue(rs.next()); lockSamples+=rs.getLong(1); activeSamples+=rs.getLong(2);
-                            }
-                            Thread.sleep(50);
-                        }
-                    }
-                    System.out.printf("LOCK_SAMPLES: scenario=%s lock=%d active=%d%n",scenario,lockSamples,activeSamples);
-                }
                 for (var f:futures) samples.addAll(f.get(300,TimeUnit.SECONDS));
                 double seconds=(System.nanoTime()-began)/1_000_000_000.0;
                 Collections.sort(samples);
