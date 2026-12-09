@@ -1,4 +1,7 @@
 BEGIN;
+CREATE ROLE etutor_idempotency_probe NOLOGIN NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA integration TO etutor_idempotency_probe;
+GRANT SELECT,INSERT,UPDATE ON integration.idempotency_request TO etutor_idempotency_probe;
 DO $$
 DECLARE t uuid:=gen_random_uuid(); u uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); h bytea:=decode(repeat('ab',32),'hex');
 BEGIN
@@ -27,5 +30,22 @@ BEGIN
  RAISE NOTICE 'PASS: DB-T841 reconciled completion';
  BEGIN UPDATE integration.idempotency_request SET response_status=200 WHERE tenant_id=t AND actor_id=a AND operation='PAY'; RAISE EXCEPTION 'Unexpected success'; EXCEPTION WHEN check_violation THEN NULL; END;
  RAISE NOTICE 'PASS: DB-T842 completed immutable';
+ SET LOCAL ROLE etutor_idempotency_probe;
+ IF (SELECT count(*) FROM integration.idempotency_request WHERE tenant_id IN(t,u))<>3 THEN RAISE EXCEPTION 'Tenant visibility mismatch'; END IF;
+ RAISE NOTICE 'PASS: DB-T843 restricted tenant visibility';
+ BEGIN INSERT INTO integration.idempotency_request(tenant_id,actor_id,operation,idempotency_key,request_hash) VALUES(u,a,'PAY','OTHER',h); RAISE EXCEPTION 'Unexpected success'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ RAISE NOTICE 'PASS: DB-T844 cross tenant claim denied';
+ BEGIN DELETE FROM integration.idempotency_request WHERE tenant_id=t; RAISE EXCEPTION 'Unexpected success'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ RAISE NOTICE 'PASS: DB-T845 delete denied';
+ BEGIN TRUNCATE integration.idempotency_request; RAISE EXCEPTION 'Unexpected success'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ RAISE NOTICE 'PASS: DB-T846 truncate denied';
+ INSERT INTO integration.idempotency_request(tenant_id,actor_id,operation,idempotency_key,request_hash) VALUES(t,a,'PAY','RUNTIME',h);
+ UPDATE integration.idempotency_request SET status='COMPLETED',response_status=201,completed_at=now() WHERE tenant_id=t AND actor_id=a AND operation='PAY' AND idempotency_key='RUNTIME';
+ IF NOT FOUND THEN RAISE EXCEPTION 'Runtime completion failed'; END IF;
+ RAISE NOTICE 'PASS: DB-T847 runtime claim and completion';
+ PERFORM set_config('app.tenant_id','',true);
+ IF EXISTS(SELECT 1 FROM integration.idempotency_request) THEN RAISE EXCEPTION 'Missing context exposed records'; END IF;
+ RAISE NOTICE 'PASS: DB-T848 missing context hides records';
+ RESET ROLE;
 END $$;
 ROLLBACK;
