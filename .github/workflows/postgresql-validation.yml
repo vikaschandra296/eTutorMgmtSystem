@@ -157,7 +157,7 @@ jobs:
           test "$(grep -c 'NOTICE:  COMPARE:' validation-logs/financial-benchmark.log)" -eq 5
       - name: Upload validation logs
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: postgresql-${{ matrix.postgres }}-validation
           path: validation-logs/
