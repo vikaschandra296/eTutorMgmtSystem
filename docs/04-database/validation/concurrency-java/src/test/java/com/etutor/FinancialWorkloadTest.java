@@ -35,6 +35,26 @@ class FinancialWorkloadTest {
                 q.execute("GRANT UPDATE(amount) ON finance.allocation TO "+role);
                 runWorkload("restricted_same_tenant",same,role,1000);
                 runWorkload("restricted_different_tenants",separate,role,1000);
+                // Populate the same number of financial accounts per tenant in both scenarios.
+                // Keep measured targets unchanged; background allocations are independently valid.
+                try(var seed=connect();var stmt=seed.createStatement()) {
+                    Set<String> tenants=new HashSet<>();
+                    same.forEach(t->tenants.add(t.tenant()));
+                    separate.forEach(t->tenants.add(t.tenant()));
+                    for(String tenant:tenants) {
+                        int existing=tenant.equals(same.getFirst().tenant())?8:1;
+                        for(int i=existing;i<100;i++) fixture(stmt,tenant,1000+i);
+                        stmt.execute("SELECT set_config('app.tenant_id','"+tenant+"',false)");
+                        try(var rs=stmt.executeQuery("SELECT count(*) FROM finance.allocation WHERE tenant_id='"+tenant+"'")) {
+                            assertTrue(rs.next()); assertEquals(100,rs.getInt(1));
+                        }
+                    }
+                    stmt.execute("ANALYZE finance.payment");
+                    stmt.execute("ANALYZE finance.demand");
+                    stmt.execute("ANALYZE finance.allocation");
+                }
+                runWorkload("populated_same_tenant",same,role,100);
+                runWorkload("populated_different_tenants",separate,role,100);
             } finally {
                 q.execute("DROP OWNED BY "+role);
                 q.execute("DROP ROLE "+role);
