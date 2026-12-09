@@ -212,6 +212,7 @@ BEGIN
  RAISE NOTICE 'PASS: DB-T592 Missing settlement time rejected';
  actual := '00000';
  BEGIN
+  UPDATE finance.scholarship_disbursement SET status='SETTLED',settled_at=now() WHERE tenant_id=t AND id=d;
   INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) VALUES(t,d,n,'INR',fa,fd,500);
   IF NOT FOUND THEN RAISE EXCEPTION 'No row affected'; END IF;
  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS actual=RETURNED_SQLSTATE;
