@@ -1,4 +1,11 @@
 BEGIN;
+-- Disposable probe grants only; not the production runtime role.
+CREATE ROLE etutor_finance_probe NOLOGIN NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA finance TO etutor_finance_probe;
+GRANT SELECT ON finance.payment,finance.demand,finance.allocation,finance.refund_request,finance.scholarship_disbursement,finance.scholarship_fee_credit TO etutor_finance_probe;
+GRANT INSERT,UPDATE ON finance.allocation TO etutor_finance_probe;
+GRANT SELECT,INSERT,UPDATE ON finance.transaction_guard TO etutor_finance_probe;
+GRANT EXECUTE ON FUNCTION finance.validate_financial_totals(uuid) TO etutor_finance_probe;
 DO $$
 DECLARE
  t uuid := gen_random_uuid();
@@ -229,5 +236,45 @@ BEGIN
  END;
  IF actual <> '23514' THEN RAISE EXCEPTION 'FAIL: DB-T783 expected 23514, got %',actual; END IF;
  RAISE NOTICE 'PASS: DB-T783 Disbursement credit overflow';
+ SET LOCAL ROLE etutor_finance_probe;
+ PERFORM set_config('app.tenant_id','',true);
+ IF EXISTS(SELECT 1 FROM finance.payment) OR EXISTS(SELECT 1 FROM finance.transaction_guard) THEN RAISE EXCEPTION 'DB-T806 missing context leaked finance'; END IF;
+ RAISE NOTICE 'PASS: DB-T806 missing context fails closed';
+ PERFORM set_config('app.tenant_id',t::text,true);
+ UPDATE finance.allocation SET amount=498 WHERE tenant_id=t AND payment_id=pay2;
+ IF NOT FOUND THEN RAISE EXCEPTION 'DB-T807 valid mutation blocked'; END IF;
+ RAISE NOTICE 'PASS: DB-T807 restricted valid allocation update';
+ BEGIN
+  UPDATE finance.allocation SET amount=1001 WHERE tenant_id=t AND payment_id=pay2;
+  RAISE EXCEPTION 'DB-T808 overflow accepted';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ RAISE NOTICE 'PASS: DB-T808 restricted overflow rejected';
+ PERFORM set_config('app.tenant_id',gen_random_uuid()::text,true);
+ IF EXISTS(SELECT 1 FROM finance.payment) OR EXISTS(SELECT 1 FROM finance.allocation) OR EXISTS(SELECT 1 FROM finance.transaction_guard) THEN RAISE EXCEPTION 'DB-T809 cross tenant read'; END IF;
+ RAISE NOTICE 'PASS: DB-T809 cross tenant read blocked';
+ UPDATE finance.allocation SET amount=1 WHERE tenant_id=t;
+ IF FOUND THEN RAISE EXCEPTION 'DB-T810 cross tenant update'; END IF;
+ RAISE NOTICE 'PASS: DB-T810 cross tenant update blocked';
+ BEGIN
+  INSERT INTO finance.allocation VALUES(t,pay,fd,fa,1);
+  RAISE EXCEPTION 'DB-T811 cross tenant insert accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ RAISE NOTICE 'PASS: DB-T811 cross tenant insert blocked';
+ PERFORM set_config('app.tenant_id',t::text,true);
+ BEGIN
+  TRUNCATE finance.allocation;
+  RAISE EXCEPTION 'DB-T812 truncate accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ RAISE NOTICE 'PASS: DB-T812 truncate denied';
+ BEGIN
+  DELETE FROM finance.transaction_guard WHERE tenant_id=t;
+  RAISE EXCEPTION 'DB-T813 guard delete accepted';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ RAISE NOTICE 'PASS: DB-T813 guard delete denied';
+ RESET ROLE;
 END $$;
 ROLLBACK;
