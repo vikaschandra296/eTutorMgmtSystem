@@ -35,7 +35,7 @@ jobs:
       PGPASSWORD: ci_only_password
       PGDATABASE: etutor_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Apply migrations in order
@@ -92,7 +92,7 @@ jobs:
             test -f "$file"
             psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
           done
-          echo 'V018-V035 executed; V001-V017 executable suites not yet restored.' >> "$GITHUB_STEP_SUMMARY"
+          echo '36 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify legacy financial upgrade
         shell: bash
         run: |
@@ -108,7 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/RLS_RESTRICTED_ROLE_TESTS.sql 2>&1 | tee validation-logs/rls-restricted.log
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -157,7 +157,7 @@ jobs:
           test "$(grep -c 'NOTICE:  COMPARE:' validation-logs/financial-benchmark.log)" -eq 5
       - name: Upload validation logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: postgresql-${{ matrix.postgres }}-validation
           path: validation-logs/
