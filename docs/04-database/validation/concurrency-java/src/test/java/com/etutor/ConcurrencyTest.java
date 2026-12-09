@@ -14,15 +14,33 @@ class ConcurrencyTest {
     }
     @Test void duplicateBranch() throws Exception {
         UUID tenant = UUID.randomUUID();
-        String insert = "INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES('" +
-            tenant + "',gen_random_uuid(),'RACE','Race','ACTIVE')";
+        try (var c = connect()) {
+            c.createStatement().execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('" + tenant + "','race-" + tenant + "','Race fixture','ACTIVE')");
+        }
+        compete(744, "INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES('" + tenant + "',gen_random_uuid(),'RACE','Race','ACTIVE')",
+            "23505", "SELECT count(*) FROM institution.branch WHERE tenant_id='" + tenant + "' AND code='RACE'");
+    }
+    @Test void duplicateLibraryLoan() throws Exception {
+        UUID t=UUID.randomUUID(), b=UUID.randomUUID(), s=UUID.randomUUID(), lc=UUID.randomUUID(), lt=UUID.randomUUID(), cp=UUID.randomUUID(), lp=UUID.randomUUID(), lm=UUID.randomUUID();
+        try(var c=connect(); var q=c.createStatement()) {
+            q.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
+            q.execute("INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES('"+t+"','"+b+"','MAIN','Main','ACTIVE')");
+            q.execute("INSERT INTO student.person(tenant_id,id,student_no,legal_name) VALUES('"+t+"','"+s+"','S1','Synthetic')");
+            q.execute("INSERT INTO library.category VALUES('"+t+"','"+lc+"','BOOK','Books')");
+            q.execute("INSERT INTO library.title(tenant_id,id,category_id,title) VALUES('"+t+"','"+lt+"','"+lc+"','Book')");
+            q.execute("INSERT INTO library.copy VALUES('"+t+"','"+cp+"','"+b+"','"+lt+"','C1','GOOD')");
+            q.execute("INSERT INTO library.policy VALUES('"+t+"','"+lp+"','"+b+"','STD',3,14,1,1,'INR')");
+            q.execute("INSERT INTO library.member VALUES('"+t+"','"+lm+"','"+b+"','"+lp+"','"+s+"',NULL,'ACTIVE')");
+        }
+        compete(746, "INSERT INTO library.loan(tenant_id,id,branch_id,copy_id,member_id,issued_at,due_at,status) VALUES('"+t+"',gen_random_uuid(),'"+b+"','"+cp+"','"+lm+"',now(),now()+interval '14 days','OPEN')",
+            "23505", "SELECT count(*) FROM library.loan WHERE tenant_id='"+t+"' AND copy_id='"+cp+"' AND status='OPEN'");
+    }
+    void compete(int id, String insert, String expected, String countSql) throws Exception {
         try (var observer = connect(); var first = connect(); var second = connect();
              var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            observer.createStatement().execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('" +
-                tenant + "','race-" + tenant + "','Race fixture','ACTIVE')");
             first.setAutoCommit(false);
             first.createStatement().executeUpdate(insert);
-            String tag = "race-" + tenant;
+            String tag = "race-" + UUID.randomUUID();
             second.createStatement().execute("SET application_name='" + tag + "'");
             second.createStatement().execute("SET statement_timeout='15s'");
             Future<String> result = executor.submit(() -> {
@@ -41,13 +59,13 @@ class ConcurrencyTest {
                 }
                 assertTrue(blocked, "Competitor must wait on a database lock");
                 first.commit();
-                assertEquals("23505", result.get(20, TimeUnit.SECONDS));
-                System.out.println("PASS: DB-T744");
-                try (var rows = observer.createStatement().executeQuery("SELECT count(*) FROM institution.branch WHERE tenant_id='" + tenant + "' AND code='RACE'")) {
+                assertEquals(expected, result.get(20, TimeUnit.SECONDS));
+                System.out.println("PASS: DB-T" + id);
+                try (var rows = observer.createStatement().executeQuery(countSql)) {
                     rows.next();
                     assertEquals(1, rows.getInt(1));
                 }
-                System.out.println("PASS: DB-T745");
+                System.out.println("PASS: DB-T" + (id+1));
             } finally {
                 first.rollback();
             }
