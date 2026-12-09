@@ -44,8 +44,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 33
-          for version in $(seq -w 1 33); do
+          test "${#files[@]}" -eq 34
+          for version in $(seq -w 1 34); do
             matches=(docs/04-database/DB_MIGRATIONS/V0${version}__*.sql)
             test "${#matches[@]}" -eq 1
           done
@@ -87,12 +87,12 @@ jobs:
           set -euo pipefail
           mkdir -p validation-logs
           shopt -s nullglob
-          for version in $(seq 18 33); do
+          for version in $(seq 18 34); do
             printf -v file 'docs/04-database/validation/V%03d_BEHAVIORAL_TESTS.sql' "$version"
             test -f "$file"
             psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
           done
-          echo 'V018-V033 executed; V001-V017 executable suites not yet restored.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'V018-V034 executed; V001-V017 executable suites not yet restored.' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify legacy financial upgrade
         shell: bash
         run: |
@@ -129,7 +129,7 @@ jobs:
           for log in pathlib.Path('validation-logs').glob('*.log'):
               ids.extend(map(int, re.findall(r'(?m)(?:NOTICE:\s+|^)PASS: DB-T(\d+)', log.read_text())))
           counts = collections.Counter(ids)
-          expected = set(range(313, 833))
+          expected = set(range(313, 843))
           missing = sorted(expected - counts.keys())
           extra = sorted(counts.keys() - expected)
           duplicate = sorted(k for k,v in counts.items() if v != 1)
@@ -137,7 +137,7 @@ jobs:
               raise SystemExit(f'Regression inventory mismatch: missing={missing}, extra={extra}, duplicate={duplicate}')
           print(f'Verified {len(counts)} distinct regression IDs')
           PY
-          echo '520 automated cases (DB-T313–832); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
+          echo '530 automated cases (DB-T313–842); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload validation logs
         if: always()
         uses: actions/upload-artifact@v4
