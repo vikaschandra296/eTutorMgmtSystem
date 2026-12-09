@@ -14,6 +14,7 @@ class FinancialWorkloadTest {
             System.getenv("PGUSER"), System.getenv("PGPASSWORD"));
     }
 
+    private static final boolean EXTENDED = "true".equals(System.getenv("ETUTOR_EXTENDED_SCALE"));
     record Target(String tenant, String payment) {}
 
     @Test void independentUpdates() throws Exception {
@@ -40,11 +41,14 @@ class FinancialWorkloadTest {
                 profileTargeted(same.getFirst(),100);
                 runWorkload("populated_same_tenant",same,role,100);
                 runWorkload("populated_different_tenants",separate,role,100);
-                populate(same,separate,100,1000);
-                populateBenefits(same,separate);
+                int size=EXTENDED?10000:1000;
+                long seedStart=System.nanoTime();
+                populate(same,separate,100,size);
+                populateBenefits(same,separate,size);
+                System.out.printf(Locale.ROOT,"FIXTURE: accounts_per_tenant=%d tenants=9 seconds=%.3f%n",size,(System.nanoTime()-seedStart)/1e9);
                 System.out.println("CREDIT_INDEX_PHASE: permanent_v039");
-                profile(same.getFirst(),1000);
-                profileTargeted(same.getFirst(),1000);
+                profile(same.getFirst(),size);
+                profileTargeted(same.getFirst(),size);
                 runWorkload("medium_same_tenant",same,role,100);
                 runWorkload("medium_different_tenants",separate,role,100);
                 for(String table:List.of("refund_request","scholarship_fee_credit")) {
@@ -53,7 +57,7 @@ class FinancialWorkloadTest {
                     runWorkload(table+"_same_tenant",same,role,100,table);
                     runWorkload(table+"_different_tenants",separate,role,100,table);
                 }
-                mixedWorkload("mixed_shared_records",Collections.nCopies(8,same.getFirst()),role);
+                mixedWorkload("mixed_shared_records",Collections.nCopies(EXTENDED?16:8,same.getFirst()),role);
                 mixedWorkload("mixed_same_tenant",same,role);
                 mixedWorkload("mixed_different_tenants",separate,role);
                 q.execute("GRANT INSERT, DELETE ON finance.scholarship_fee_credit TO "+role);
@@ -69,7 +73,7 @@ class FinancialWorkloadTest {
     private void mixedWorkload(String scenario,List<Target> targets,String role) throws Exception {
         String[] tables={"allocation","refund_request","scholarship_fee_credit"};
         int[] amounts={800,100,400};
-        for(int workers:new int[]{1,2,4,8}) {
+        for(int workers:EXTENDED?new int[]{1,2,4,8,16}:new int[]{1,2,4,8}) {
             var ready=new CountDownLatch(workers);
             var start=new CountDownLatch(1);
             var done=new CountDownLatch(workers);
@@ -88,7 +92,7 @@ class FinancialWorkloadTest {
                                 assertFalse(rs.getBoolean(2)); assertFalse(rs.getBoolean(3));
                             }
                             c.setAutoCommit(false);
-                            Target target=targets.get(worker);
+                            Target target=targets.get(worker%targets.size());
                             ready.countDown();
                             assertTrue(start.await(30,TimeUnit.SECONDS));
                             for(int i=0;i<120;i++) {
@@ -133,7 +137,7 @@ class FinancialWorkloadTest {
                 double seconds=(System.nanoTime()-began)/1_000_000_000.0;
                 Collections.sort(samples);
                 assertEquals(workers*108,samples.size());
-                System.out.printf(Locale.ROOT,"MIXED: scenario=%s workers=%d commits=%d rejected=%d p50_ms=%.3f p95_ms=%.3f commits_per_second=%.3f lock_samples=%d active_samples=%d%n",scenario,workers,samples.size(),workers*12,samples.get((int)Math.ceil(samples.size()*.5)-1),samples.get((int)Math.ceil(samples.size()*.95)-1),samples.size()/seconds,lockSamples,activeSamples);
+                System.out.printf(Locale.ROOT,"MIXED: scenario=%s workers=%d commits=%d rejected=%d p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f commits_per_second=%.3f lock_samples=%d active_samples=%d%n",scenario,workers,samples.size(),workers*12,samples.get((int)Math.ceil(samples.size()*.5)-1),samples.get((int)Math.ceil(samples.size()*.95)-1),samples.get((int)Math.ceil(samples.size()*.99)-1),samples.size()/seconds,lockSamples,activeSamples);
             }
             for(Target target:new HashSet<>(targets)) try(var c=connect();var q=c.createStatement()) {
                 q.execute("SET ROLE "+role);
@@ -191,7 +195,12 @@ class FinancialWorkloadTest {
                     separate.forEach(t->tenants.add(t.tenant()));
                     for(String tenant:tenants) {
                         int existing=previous==0?(tenant.equals(same.getFirst().tenant())?8:1):previous;
-                        for(int i=existing;i<size;i++) fixture(stmt,tenant,1000+i);
+                        seed.setAutoCommit(false);
+                        for(int i=existing;i<size;i++) {
+                            fixture(stmt,tenant,1000+i);
+                            if((i-existing+1)%250==0) seed.commit();
+                        }
+                        seed.commit();
                         stmt.execute("SELECT set_config('app.tenant_id','"+tenant+"',false)");
                         try(var rs=stmt.executeQuery("SELECT count(*) FROM finance.allocation WHERE tenant_id='"+tenant+"'")) {
                             assertTrue(rs.next()); assertEquals(size,rs.getInt(1));
@@ -200,11 +209,12 @@ class FinancialWorkloadTest {
                     stmt.execute("ANALYZE finance.payment");
                     stmt.execute("ANALYZE finance.demand");
                     stmt.execute("ANALYZE finance.allocation");
+                    seed.commit();
                 }
 
     }
 
-    private void populateBenefits(List<Target> same,List<Target> separate) throws SQLException {
+    private void populateBenefits(List<Target> same,List<Target> separate,int size) throws SQLException {
         Set<String> tenants=new HashSet<>();
         same.forEach(t->tenants.add(t.tenant()));
         separate.forEach(t->tenants.add(t.tenant()));
@@ -226,7 +236,7 @@ class FinancialWorkloadTest {
                 q.execute("UPDATE finance.scholarship_disbursement SET status='SETTLED',settled_at=now() WHERE tenant_id="+t);
                 q.execute("INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) SELECT "+t+",s.id,s.enrollment_id,'INR',a.id,d.id,400 FROM finance.scholarship_disbursement s JOIN finance.fee_account a ON a.tenant_id=s.tenant_id AND a.enrollment_id=s.enrollment_id JOIN finance.demand d ON d.tenant_id=a.tenant_id AND d.account_id=a.id WHERE s.tenant_id="+t);
                 for(String table:List.of("refund_request","scholarship_disbursement","scholarship_fee_credit")) {
-                    try(var rs=q.executeQuery("SELECT count(*) FROM finance."+table+" WHERE tenant_id="+t)) { assertTrue(rs.next()); assertEquals(1000,rs.getInt(1)); }
+                    try(var rs=q.executeQuery("SELECT count(*) FROM finance."+table+" WHERE tenant_id="+t)) { assertTrue(rs.next()); assertEquals(size,rs.getInt(1)); }
                 }
                 q.execute("SELECT finance.validate_financial_totals("+t+"::uuid)");
                 c.commit();
