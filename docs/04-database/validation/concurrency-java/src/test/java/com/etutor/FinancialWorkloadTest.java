@@ -41,10 +41,17 @@ class FinancialWorkloadTest {
                 runWorkload("populated_same_tenant",same,role,100);
                 runWorkload("populated_different_tenants",separate,role,100);
                 populate(same,separate,100,1000);
+                populateBenefits(same,separate);
                 profile(same.getFirst(),1000);
                 profileTargeted(same.getFirst(),1000);
                 runWorkload("medium_same_tenant",same,role,100);
                 runWorkload("medium_different_tenants",separate,role,100);
+                for(String table:List.of("refund_request","scholarship_fee_credit")) {
+                    q.execute("GRANT SELECT ON finance."+table+" TO "+role);
+                    q.execute("GRANT UPDATE(amount) ON finance."+table+" TO "+role);
+                    runWorkload(table+"_same_tenant",same,role,100,table);
+                    runWorkload(table+"_different_tenants",separate,role,100,table);
+                }
             } finally {
                 q.execute("DROP OWNED BY "+role);
                 q.execute("DROP ROLE "+role);
@@ -72,6 +79,38 @@ class FinancialWorkloadTest {
                     stmt.execute("ANALYZE finance.allocation");
                 }
 
+    }
+
+    private void populateBenefits(List<Target> same,List<Target> separate) throws SQLException {
+        Set<String> tenants=new HashSet<>();
+        same.forEach(t->tenants.add(t.tenant()));
+        separate.forEach(t->tenants.add(t.tenant()));
+        try(var c=connect();var q=c.createStatement()) {
+            c.setAutoCommit(false);
+            for(String tenant:tenants) {
+                q.execute("SELECT set_config('app.tenant_id','"+tenant+"',true)");
+                String t="'"+tenant+"'";
+                String maker=UUID.randomUUID().toString(), checker=UUID.randomUUID().toString();
+                String provider=UUID.randomUUID().toString(), scheme=UUID.randomUUID().toString();
+                q.execute("INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES("+t+",'"+maker+"','workload','maker','ACTIVE'),("+t+",'"+checker+"','workload','checker','ACTIVE')");
+                q.execute("INSERT INTO finance.scholarship_provider VALUES("+t+",'"+provider+"','GOV','Government','GOVERNMENT')");
+                q.execute("INSERT INTO finance.scholarship_scheme VALUES("+t+",'"+scheme+"','"+provider+"','MERIT',1,'Merit','{}','ACTIVE')");
+                q.execute("INSERT INTO finance.refund_request(tenant_id,id,payment_id,amount,requested_by,status) SELECT tenant_id,gen_random_uuid(),id,100,'"+maker+"','REQUESTED' FROM finance.payment WHERE tenant_id="+t);
+                q.execute("INSERT INTO finance.scholarship_budget SELECT "+t+",gen_random_uuid(),'"+scheme+"',id,'INR',10000 FROM academic.academic_year WHERE tenant_id="+t);
+                q.execute("INSERT INTO finance.scholarship_application(tenant_id,id,scheme_id,enrollment_id,requested_by,status,reviewed_by) SELECT "+t+",gen_random_uuid(),'"+scheme+"',id,'"+maker+"','APPROVED','"+checker+"' FROM student.enrollment WHERE tenant_id="+t);
+                q.execute("INSERT INTO finance.scholarship_award SELECT "+t+",gen_random_uuid(),a.id,a.scheme_id,a.enrollment_id,b.id,'INR',1000,'ACTIVE' FROM finance.scholarship_application a JOIN student.enrollment e ON e.tenant_id=a.tenant_id AND e.id=a.enrollment_id JOIN academic.learning_group g ON g.tenant_id=e.tenant_id AND g.id=e.group_id JOIN finance.scholarship_budget b ON b.tenant_id=g.tenant_id AND b.year_id=g.year_id WHERE a.tenant_id="+t);
+                q.execute("INSERT INTO finance.scholarship_disbursement(tenant_id,id,award_id,enrollment_id,currency,amount,idempotency_key,method) SELECT "+t+",gen_random_uuid(),id,enrollment_id,'INR',500,id::text,'FEE_CREDIT' FROM finance.scholarship_award WHERE tenant_id="+t);
+                q.execute("UPDATE finance.scholarship_disbursement SET status='SETTLED',settled_at=now() WHERE tenant_id="+t);
+                q.execute("INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) SELECT "+t+",s.id,s.enrollment_id,'INR',a.id,d.id,400 FROM finance.scholarship_disbursement s JOIN finance.fee_account a ON a.tenant_id=s.tenant_id AND a.enrollment_id=s.enrollment_id JOIN finance.demand d ON d.tenant_id=a.tenant_id AND d.account_id=a.id WHERE s.tenant_id="+t);
+                for(String table:List.of("refund_request","scholarship_disbursement","scholarship_fee_credit")) {
+                    try(var rs=q.executeQuery("SELECT count(*) FROM finance."+table+" WHERE tenant_id="+t)) { assertTrue(rs.next()); assertEquals(1000,rs.getInt(1)); }
+                }
+                q.execute("SELECT finance.validate_financial_totals("+t+"::uuid)");
+                c.commit();
+            }
+            for(String table:List.of("refund_request","scholarship_disbursement","scholarship_fee_credit")) q.execute("ANALYZE finance."+table);
+            c.commit();
+        }
     }
 
     private void profile(Target target,int size) throws SQLException {
@@ -115,14 +154,18 @@ class FinancialWorkloadTest {
                 p.setString(1,target.tenant()); p.setString(2,target.payment());
                 try(var rs=p.executeQuery()) { assertTrue(rs.next()); demand=rs.getString(1); assertFalse(rs.next()); }
             }
-            // Scholarship fixture is empty: explicitly profile an absent key, not a populated credit.
-            String[] ids={target.payment(),demand,UUID.randomUUID().toString()};
+            String scholarship=null;
+            try(var p=c.prepareStatement("SELECT disbursement_id FROM finance.scholarship_fee_credit WHERE tenant_id=?::uuid AND demand_id=?::uuid")) {
+                p.setString(1,target.tenant()); p.setString(2,demand);
+                try(var rs=p.executeQuery()) { if(rs.next()) { scholarship=rs.getString(1); assertFalse(rs.next()); } }
+            }
+            String[] ids={target.payment(),demand,scholarship==null?UUID.randomUUID().toString():scholarship};
             for(int i=0;i<queries.length;i++) {
                 try(var p=c.prepareStatement("EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) "+queries[i])) {
                     int n=i==2?2:3;
                     for(int k=1;k<=n;k++) p.setString(k,target.tenant());
                     p.setArray(n+1,c.createArrayOf("uuid",new String[]{ids[i]}));
-                    System.out.printf("TARGETED_PROFILE: accounts=%d check=%s key_present=%s%n",size,names[i],i!=2);
+                    System.out.printf("TARGETED_PROFILE: accounts=%d check=%s key_present=%s%n",size,names[i],i!=2||scholarship!=null);
                     try(var rs=p.executeQuery()) { while(rs.next()) System.out.println(rs.getString(1)); }
                 }
             }
@@ -166,6 +209,11 @@ class FinancialWorkloadTest {
     }
 
     private void runWorkload(String scenario,List<Target> targets,String role,int iterations) throws Exception {
+        runWorkload(scenario,targets,role,iterations,"allocation");
+    }
+
+    private void runWorkload(String scenario,List<Target> targets,String role,int iterations,String table) throws Exception {
+        int amount=table.equals("allocation")?800:table.equals("refund_request")?100:400;
         // Disposable fixtures; run only in the isolated validation database.
         for (int workers : new int[]{1,2,4,8}) {
             var ready = new CountDownLatch(workers);
@@ -194,7 +242,8 @@ class FinancialWorkloadTest {
                                 long began=System.nanoTime();
                                 try {
                                     q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',true)");
-                                    assertEquals(1,q.executeUpdate("UPDATE finance.allocation SET amount=CASE WHEN amount=800 THEN 801 ELSE 800 END WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"'"));
+                                    String predicate="tenant_id='"+target.tenant()+"' AND "+(table.equals("scholarship_fee_credit")?"demand_id=(SELECT demand_id FROM finance.allocation WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"')":"payment_id='"+target.payment()+"'");
+                                    assertEquals(1,q.executeUpdate("UPDATE finance."+table+" SET amount=CASE WHEN amount="+amount+" THEN "+(amount+1)+" ELSE "+amount+" END WHERE "+predicate));
                                     c.commit();
                                     samples.add((System.nanoTime()-began)/1_000_000.0);
                                 } catch (Exception | AssertionError e) {
@@ -222,11 +271,12 @@ class FinancialWorkloadTest {
         }
         for(Target target:new HashSet<>(targets)) try (var c=connect();var q=c.createStatement()) {
             q.execute("SELECT set_config('app.tenant_id','"+target.tenant()+"',false)");
-            try(var rs=q.executeQuery("SELECT count(*),min(amount),max(amount) FROM finance.allocation WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"'")) {
+            String predicate="tenant_id='"+target.tenant()+"' AND "+(table.equals("scholarship_fee_credit")?"demand_id=(SELECT demand_id FROM finance.allocation WHERE tenant_id='"+target.tenant()+"' AND payment_id='"+target.payment()+"')":"payment_id='"+target.payment()+"'");
+            try(var rs=q.executeQuery("SELECT count(*),min(amount),max(amount) FROM finance."+table+" WHERE "+predicate)) {
                 assertTrue(rs.next());
                 assertEquals(1,rs.getInt(1));
-                assertEquals(800,rs.getInt(2));
-                assertEquals(800,rs.getInt(3));
+                assertEquals(amount,rs.getInt(2));
+                assertEquals(amount,rs.getInt(3));
             }
         }
     }
