@@ -99,6 +99,38 @@ class ConcurrencyTest {
         compete(760,"INSERT INTO finance.reconciliation_item(tenant_id,id,provider,provider_account,external_reference,currency,amount,received_at) VALUES('"+t+"',gen_random_uuid(),'TEST','ACCOUNT','REF','INR',100,now())","23505",
             "SELECT count(*) FROM finance.reconciliation_item WHERE tenant_id='"+t+"' AND external_reference='REF'");
     }
+    @Test void financialAllocationRaces() throws Exception {
+        for(int scenario=0;scenario<3;scenario++) {
+            UUID t=UUID.randomUUID(), b=UUID.randomUUID(), y=UUID.randomUUID(), p=UUID.randomUUID(), g=UUID.randomUUID(), st=UUID.randomUUID(), n=UUID.randomUUID(), a=UUID.randomUUID(), h=UUID.randomUUID(), fs=UUID.randomUUID(), m=UUID.randomUUID();
+            UUID[] installment={UUID.randomUUID(),UUID.randomUUID()}, demand={UUID.randomUUID(),UUID.randomUUID()}, pay={UUID.randomUUID(),UUID.randomUUID()};
+            try(var c=connect();var q=c.createStatement()) {
+                q.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
+                q.execute("INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES('"+t+"','"+b+"','MAIN','Main','ACTIVE')");
+                q.execute("INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES('"+t+"','"+m+"','test','maker','ACTIVE')");
+                q.execute("INSERT INTO academic.academic_year(tenant_id,id,code,starts_on,ends_on,status) VALUES('"+t+"','"+y+"','2027','2027-04-01','2028-03-31','ACTIVE')");
+                q.execute("INSERT INTO academic.program(tenant_id,id,code,name,kind) VALUES('"+t+"','"+p+"','SCHOOL','School','SCHOOL')");
+                q.execute("INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity) VALUES('"+t+"','"+g+"','"+b+"','"+y+"','"+p+"','G1',40)");
+                q.execute("INSERT INTO student.person(tenant_id,id,student_no,legal_name) VALUES('"+t+"','"+st+"','S1','Synthetic')");
+                q.execute("INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,starts_on,status) VALUES('"+t+"','"+n+"','"+st+"','"+g+"','2027-04-01','ACTIVE')");
+                q.execute("INSERT INTO finance.fee_account VALUES('"+t+"','"+a+"','"+n+"','INR')");
+                q.execute("INSERT INTO finance.fee_head VALUES('"+t+"','"+h+"','TUITION','Tuition','REVENUE')");
+                q.execute("INSERT INTO finance.fee_structure VALUES('"+t+"','"+fs+"','"+g+"',1,'INR','PUBLISHED')");
+                for(int i=0;i<2;i++) {
+                    q.execute("INSERT INTO finance.installment VALUES('"+t+"','"+installment[i]+"','"+fs+"','"+h+"','2027-05-01',100)");
+                    q.execute("INSERT INTO finance.demand VALUES('"+t+"','"+demand[i]+"','"+a+"','"+installment[i]+"',100,'2027-05-01')");
+                    q.execute("INSERT INTO finance.payment(tenant_id,id,account_id,currency,amount,idempotency_key,provider,provider_account,status) VALUES('"+t+"','"+pay[i]+"','"+a+"','INR',100,'P"+i+"','TEST','A','SETTLED')");
+                }
+            }
+            String first="INSERT INTO finance.allocation VALUES('"+t+"','"+pay[0]+"','"+demand[0]+"','"+a+"',60)";
+            String second=switch(scenario) {
+                case 0 -> "INSERT INTO finance.allocation VALUES('"+t+"','"+pay[0]+"','"+demand[1]+"','"+a+"',60)";
+                case 1 -> "INSERT INTO finance.allocation VALUES('"+t+"','"+pay[1]+"','"+demand[0]+"','"+a+"',60)";
+                default -> "INSERT INTO finance.refund_request(tenant_id,id,payment_id,amount,requested_by,status) VALUES('"+t+"',gen_random_uuid(),'"+pay[0]+"',60,'"+m+"','REQUESTED')";
+            };
+            compete(784+scenario*2,first,second,"23514",
+                "SELECT count(*) FROM finance.allocation WHERE tenant_id='"+t+"' AND payment_id='"+pay[0]+"' AND demand_id='"+demand[0]+"' AND amount=60 AND (SELECT count(*) FROM finance.allocation WHERE tenant_id='"+t+"')=1 AND NOT EXISTS(SELECT 1 FROM finance.refund_request WHERE tenant_id='"+t+"')");
+        }
+    }
     void compete(int id, String insert, String expected, String countSql) throws Exception {
         compete(id, insert, insert, expected, countSql);
     }
