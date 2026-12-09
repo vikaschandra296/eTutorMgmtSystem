@@ -9,6 +9,11 @@ DECLARE
  g uuid := gen_random_uuid();
  s uuid := gen_random_uuid();
  n uuid := gen_random_uuid();
+ e uuid := gen_random_uuid();
+ a uuid := gen_random_uuid();
+ z uuid := gen_random_uuid();
+ k uuid := gen_random_uuid();
+ actual text;
 BEGIN
  INSERT INTO platform.tenant(id,slug,display_name,status) VALUES(t,'test-'||t,'Regression','ACTIVE');
  RAISE NOTICE 'PASS: DB-T665 tenant creation';
