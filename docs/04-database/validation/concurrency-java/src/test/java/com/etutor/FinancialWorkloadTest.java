@@ -35,6 +35,20 @@ class FinancialWorkloadTest {
                 q.execute("GRANT UPDATE(amount) ON finance.allocation TO "+role);
                 runWorkload("restricted_same_tenant",same,role,1000);
                 runWorkload("restricted_different_tenants",separate,role,1000);
+                populate(same,separate,0,100);
+                runWorkload("populated_same_tenant",same,role,100);
+                runWorkload("populated_different_tenants",separate,role,100);
+                populate(same,separate,100,1000);
+                runWorkload("medium_same_tenant",same,role,100);
+                runWorkload("medium_different_tenants",separate,role,100);
+            } finally {
+                q.execute("DROP OWNED BY "+role);
+                q.execute("DROP ROLE "+role);
+            }
+        }
+    }
+
+    private void populate(List<Target> same,List<Target> separate,int previous,int size) throws SQLException {
                 // Populate the same number of financial accounts per tenant in both scenarios.
                 // Keep measured targets unchanged; background allocations are independently valid.
                 try(var seed=connect();var stmt=seed.createStatement()) {
@@ -42,24 +56,18 @@ class FinancialWorkloadTest {
                     same.forEach(t->tenants.add(t.tenant()));
                     separate.forEach(t->tenants.add(t.tenant()));
                     for(String tenant:tenants) {
-                        int existing=tenant.equals(same.getFirst().tenant())?8:1;
-                        for(int i=existing;i<100;i++) fixture(stmt,tenant,1000+i);
+                        int existing=previous==0?(tenant.equals(same.getFirst().tenant())?8:1):previous;
+                        for(int i=existing;i<size;i++) fixture(stmt,tenant,1000+i);
                         stmt.execute("SELECT set_config('app.tenant_id','"+tenant+"',false)");
                         try(var rs=stmt.executeQuery("SELECT count(*) FROM finance.allocation WHERE tenant_id='"+tenant+"'")) {
-                            assertTrue(rs.next()); assertEquals(100,rs.getInt(1));
+                            assertTrue(rs.next()); assertEquals(size,rs.getInt(1));
                         }
                     }
                     stmt.execute("ANALYZE finance.payment");
                     stmt.execute("ANALYZE finance.demand");
                     stmt.execute("ANALYZE finance.allocation");
                 }
-                runWorkload("populated_same_tenant",same,role,100);
-                runWorkload("populated_different_tenants",separate,role,100);
-            } finally {
-                q.execute("DROP OWNED BY "+role);
-                q.execute("DROP ROLE "+role);
-            }
-        }
+
     }
 
     private Target fixture(Statement q, String existing, int i) throws SQLException {
