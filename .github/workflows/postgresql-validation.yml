@@ -151,6 +151,10 @@ jobs:
           test "$(grep -c 'NOTICE:  BENCH:' validation-logs/financial-benchmark.log)" -eq 3
           test "$(grep -c 'NOTICE:  COMPARE: phase=baseline allocations=1001 refunds=1000' validation-logs/financial-benchmark.log)" -eq 1
           test "$(grep -c 'NOTICE:  COMPARE: phase=candidate allocations=1001 refunds=1000' validation-logs/financial-benchmark.log)" -eq 1
+          for phase in allocation_only refund_only baseline_repeat; do
+            test "$(grep -c "NOTICE:  COMPARE: phase=$phase allocations=1001 refunds=1000" validation-logs/financial-benchmark.log)" -eq 1
+          done
+          test "$(grep -c 'NOTICE:  COMPARE:' validation-logs/financial-benchmark.log)" -eq 5
       - name: Upload validation logs
         if: always()
         uses: actions/upload-artifact@v4
