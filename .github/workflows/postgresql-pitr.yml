@@ -1,8 +1,11 @@
 name: PostgreSQL PITR rehearsal
 on:
   push:
-    branches: [feature/04-disaster-recovery]
+    branches: [feature/04-disaster-recovery, integration/product-foundation]
     paths: ['.github/workflows/postgresql-pitr.yml', 'docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/RECOVERY_*.sql', 'docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql']
+  pull_request:
+    branches: [integration/product-foundation]
+    paths: ['.github/workflows/postgresql-pitr.yml', 'docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/RECOVERY_*.sql']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,7 +39,9 @@ jobs:
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE TABLE recovery_marker(id integer PRIMARY KEY);'
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 41
+          expected=42
+          if [[ "$GITHUB_REF" == refs/heads/feature/04-disaster-recovery ]]; then expected=41; fi
+          test "${#files[@]}" -eq "$expected"
           for file in "${files[@]}"; do
             if [[ "$file" == */V032__* ]]; then
               docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
@@ -71,5 +76,5 @@ jobs:
           docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
           docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_BUSINESS_ASSERTIONS.sql
           echo "PASS: exact committed financial WAL boundary recovered and later payment excluded"
-          echo "PASS: 42 migrations and two-tenant financial and isolation assertions after PITR"
+          echo "PASS: $expected migrations and two-tenant financial and isolation assertions after PITR"
           echo "PASS: physical recovery to named restore point; elapsed_seconds=$((SECONDS-start))"
