@@ -1,0 +1,4 @@
+# Proposed first pilot scope
+Unvalidated product hypothesis: a single institution administrator can configure a branch, academic group, admit a student and collect a fee with a receipt. Include subscription activation and authorized administrator onboarding. Exclude optional campus modules from the first pilot unless customer discovery identifies them as essential.
+Acceptance scenarios: tenant onboarding with isolation; authorized staff invitation; academic capacity and duplicate admission prevention; fee demand and payment retry without duplicate settlement; receipt and reconciliation; support escalation and recovery drill.
+Measure time to onboard, task completion, reconciliation discrepancies, support incidents and user feedback. Targets, pilot institution, launch jurisdiction, pricing and support terms require product owner/customer validation. No launch approval or market demand claim.
