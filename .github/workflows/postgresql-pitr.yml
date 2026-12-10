@@ -36,7 +36,7 @@ jobs:
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE TABLE recovery_marker(id integer PRIMARY KEY);'
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 42
+          test "${#files[@]}" -eq 41
           for file in "${files[@]}"; do
             if [[ "$file" == */V032__* ]]; then
               docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
