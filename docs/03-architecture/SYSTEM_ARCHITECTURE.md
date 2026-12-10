@@ -1,0 +1,2 @@
+# Architecture index
+Read HLD, LLD, SERVICE_BOUNDARIES, SECURITY_ARCHITECTURE, EVENT_CATALOG, DEPLOYMENT_ARCHITECTURE, COMPONENT_DIAGRAM, SEQUENCE_DIAGRAM, FAILURE_RECOVERY, ARCHITECTURE_DECISIONS and DEPENDENCY_GOVERNANCE together. This is a draft Phase 3 baseline, not complete implementation-ready design. Phase 1/2 archives must be imported and traced before approval. Phase 4 must resolve concrete aggregate schemas, indexes and RLS policies; Phase 5 must define exact REST and event contracts. No application tests executed.
