@@ -1,6 +1,8 @@
 package com.etutor;
 
 import com.etutor.institution.domain.Branch;
+import com.etutor.academic.LearningGroupCapacityWriter;
+import org.springframework.transaction.TransactionDefinition;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -205,6 +207,37 @@ final class TenantJpaJdbcTransactionProbe {
                 token(new RSASSASigner(trusted.getPrivate()), a, AUDIENCE),
                 token(new RSASSASigner(untrusted.getPrivate()), b, AUDIENCE),
                 token(new RSASSASigner(trusted.getPrivate()), b, "other-api"));
+            var writer = context.getBean(LearningGroupCapacityWriter.class);
+            var writeTransaction = new TransactionTemplate(context.getBean(JpaTransactionManager.class));
+            writeTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            var jdbc = context.getBean(JdbcTemplate.class);
+            var wrongTransaction = assertThrows(org.springframework.dao.InvalidDataAccessApiUsageException.class,
+                () -> writer.compareAndSet(b, branchId, 12, 0, 13));
+            assertInstanceOf(IllegalStateException.class, wrongTransaction.getCause());
+            var updated = writeTransaction.execute(status -> {
+                bind(jdbc, b);
+                return writer.compareAndSet(b, branchId, 12, 0, 13).orElseThrow();
+            });
+            assertEquals(13, updated.capacity());
+            assertEquals(1, updated.revision());
+            writeTransaction.executeWithoutResult(status -> {
+                bind(jdbc, b);
+                assertTrue(writer.compareAndSet(b, branchId, 13, 0, 14).isEmpty(), "Stale revision");
+                assertTrue(writer.compareAndSet(b, branchId, 12, 1, 14).isEmpty(), "Stale capacity");
+                assertEquals(2, writer.compareAndSet(b, branchId, 13, 1, 14).orElseThrow().revision());
+                status.setRollbackOnly();
+            });
+            writeTransaction.executeWithoutResult(status -> {
+                bind(jdbc, b);
+                assertEquals(2, writer.compareAndSet(b, branchId, 13, 1, 15).orElseThrow().revision(),
+                    "Rollback must restore both capacity and revision");
+                status.setRollbackOnly();
+            });
+            var patchBase = "http://localhost:" + ((WebServerApplicationContext) context).getWebServer().getPort()
+                + "/v1/academic/learning-groups/";
+            CapacityPatchProbe.run(url, migrationUser, migrationPassword, b, branchId, patchBase,
+                token(new RSASSASigner(trusted.getPrivate()), b, AUDIENCE),
+                token(new RSASSASigner(trusted.getPrivate()), a, AUDIENCE));
             var runner = context.getBean(TenantTransactionRunner.class);
             var repository = context.getBean(BranchRepository.class);
             var tenantA = new VerifiedTenantContext(a, UUID.randomUUID(),
@@ -230,7 +263,14 @@ final class TenantJpaJdbcTransactionProbe {
         UUID year = UUID.randomUUID(), program = UUID.randomUUID();
         UUID membership = UUID.randomUUID(), role = UUID.randomUUID();
         UUID otherBranch = UUID.randomUUID();
-        jdbc.execute("GRANT USAGE ON SCHEMA iam, academic TO " + ROLE);
+        jdbc.execute("GRANT USAGE ON SCHEMA iam, academic, integration TO " + ROLE);
+        jdbc.execute("GRANT SELECT ON integration.idempotency_request TO " + ROLE);
+        jdbc.execute("""
+            GRANT INSERT (tenant_id, actor_id, operation, idempotency_key, request_hash),
+                  UPDATE (status, response_status, completed_at, resource_id, response_body)
+            ON integration.idempotency_request TO
+            """ + ROLE);
+        jdbc.execute("GRANT UPDATE (capacity) ON academic.learning_group TO " + ROLE);
         jdbc.execute("""
             GRANT SELECT ON iam.membership, iam.membership_role, iam.role_permission, iam.branch_grant,
             academic.learning_group, academic.capacity_guard TO

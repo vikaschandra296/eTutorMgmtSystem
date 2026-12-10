@@ -26,7 +26,7 @@ public class LearningGroupCapacityReader {
                   AND rp.permission_code = 'academic.capacity.manage'
               )
         )
-        SELECT g.id, g.capacity, COALESCE(c.revision, 0) AS revision
+        SELECT m.id AS membership_id, g.id, g.capacity, COALESCE(c.revision, 0) AS revision
         FROM authorized_member m
         LEFT JOIN academic.learning_group g
           ON g.tenant_id = m.tenant_id AND g.id = ?
@@ -46,7 +46,11 @@ public class LearningGroupCapacityReader {
     }
 
     public Capacity read(UUID tenantId, AuthenticatedActor actor, UUID groupId) {
-        return transactions.executeAuthorizedRead(tenantId, () -> jdbc.query(READ_CAPACITY, rows -> {
+        return transactions.executeAuthorizedRead(tenantId, () -> authorizedCapacity(tenantId, actor, groupId).capacity());
+    }
+
+    AuthorizedCapacity authorizedCapacity(UUID tenantId, AuthenticatedActor actor, UUID groupId) {
+        return jdbc.query(READ_CAPACITY, rows -> {
             if (!rows.next()) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Capacity access denied.");
             }
@@ -54,9 +58,12 @@ public class LearningGroupCapacityReader {
             if (id == null) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Learning group unavailable.");
             }
-            return new Capacity(id, rows.getInt("capacity"), rows.getLong("revision"));
-        }, tenantId, actor.issuer(), actor.subject(), groupId));
+            return new AuthorizedCapacity(rows.getObject("membership_id", UUID.class),
+                new Capacity(id, rows.getInt("capacity"), rows.getLong("revision")));
+        }, tenantId, actor.issuer(), actor.subject(), groupId);
     }
+
+    record AuthorizedCapacity(UUID membershipId, Capacity capacity) {}
 
     public record Capacity(UUID id, int capacity, long revision) {}
 }

@@ -13,6 +13,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 @Configuration(proxyBeanMethods = false)
 public class ApiSecurityConfiguration {
@@ -21,6 +22,11 @@ public class ApiSecurityConfiguration {
     @Bean
     SecurityFilterChain security(HttpSecurity http, ObjectProvider<JwtDecoder> decoders, org.springframework.core.env.Environment environment, ObjectMapper json) throws Exception {
         JwtDecoder decoder = decoders.getIfAvailable();
+        boolean capacityEnabled = decoder != null && environment.matchesProfiles("runtime-db");
+        var capacityPatch = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PATCH, CAPACITY_PATH);
+        if (capacityEnabled) {
+            http.csrf(csrf -> csrf.ignoringRequestMatchers(capacityPatch));
+        }
         http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> {
                 auth.requestMatchers(HttpMethod.GET, "/actuator/health").permitAll();
@@ -28,8 +34,9 @@ public class ApiSecurityConfiguration {
                     auth.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
                         "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                 }
-                if (decoder != null && environment.matchesProfiles("runtime-db")) {
+                if (capacityEnabled) {
                     auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH).authenticated();
+                    auth.requestMatchers(capacityPatch).authenticated();
                 }
                 auth.anyRequest().denyAll();
             });
