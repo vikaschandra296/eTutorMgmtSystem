@@ -7,6 +7,7 @@ paths:
   /v1/platform/tenants:
     post:
       operationId: requestTenantProvisioning
+      description: Requires verified platform provisioning permission, independent of tenant membership. Scope idempotency by authenticated platform actor and operation; identical payload replays original result, changed payload conflicts.
       security:
         - bearerAuth: []
       parameters:
@@ -33,6 +34,7 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 200
+                  pattern: '\S'
       responses:
         '202':
           description: Provisioning accepted; not yet activated
