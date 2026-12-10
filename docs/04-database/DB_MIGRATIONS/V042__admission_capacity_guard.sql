@@ -59,3 +59,30 @@ ALTER FUNCTION academic.assert_group_capacity(uuid,uuid) OWNER TO etutor_capacit
 ALTER FUNCTION academic.check_capacity_mutation() OWNER TO etutor_capacity_guard_owner;
 REVOKE CREATE ON SCHEMA academic FROM etutor_capacity_guard_owner;
 REVOKE ALL ON FUNCTION academic.assert_group_capacity(uuid,uuid),academic.check_capacity_mutation() FROM PUBLIC;
+
+-- A committed hold must originate from an unexpired held reservation.
+CREATE FUNCTION admission.check_reservation_commit() RETURNS trigger
+ LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+ IF NEW.status='COMMITTED' THEN
+  IF TG_OP='INSERT' THEN
+   RAISE EXCEPTION 'Reservation must be held before conversion' USING ERRCODE='23514';
+  END IF;
+  IF OLD.status='COMMITTED' THEN
+   IF NEW IS DISTINCT FROM OLD THEN
+    RAISE EXCEPTION 'Committed reservation is immutable' USING ERRCODE='23514';
+   END IF;
+  ELSIF OLD.status<>'HELD' OR OLD.expires_at<=clock_timestamp()
+      OR NEW.expires_at IS DISTINCT FROM OLD.expires_at
+      OR NEW.group_id IS DISTINCT FROM OLD.group_id
+      OR NEW.application_id IS DISTINCT FROM OLD.application_id
+      OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
+   RAISE EXCEPTION 'Reservation is not eligible for conversion' USING ERRCODE='23514';
+  END IF;
+ ELSIF TG_OP='UPDATE' AND OLD.status='COMMITTED' THEN
+  RAISE EXCEPTION 'Committed reservation is immutable' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER reservation_commit_guard BEFORE INSERT OR UPDATE ON admission.seat_reservation
+ FOR EACH ROW EXECUTE FUNCTION admission.check_reservation_commit();
