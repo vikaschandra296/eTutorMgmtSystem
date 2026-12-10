@@ -82,7 +82,21 @@ jobs:
             docker exec "$cid" pg_dump -U migration_admin --schema-only etutor_test | sed -E '/^\\(un)?restrict /d' > "recovery-logs/$side-schema.txt"
           done
           diff -u recovery-logs/source-data.txt recovery-logs/target-data.txt
-          diff -u recovery-logs/source-schema.txt recovery-logs/target-schema.txt
+          # Normalize only the three observed, exactly matching associative AND expressions.
+          python3 - <<'PY'
+          from pathlib import Path
+          for side in ('source', 'target'):
+              p = Path(f'recovery-logs/{side}-schema.txt')
+              text = p.read_text()
+              for name, col in [('consumer_inbox_consumer_name_check','consumer_name'), ('idempotency_request_idempotency_key_check','idempotency_key'), ('idempotency_request_operation_check','operation')]:
+                  old = f'    CONSTRAINT {name} CHECK ((((length({col}) >= 1) AND (length({col}) <= 128)) AND ({col} = btrim({col})))),'
+                  new = f'    CONSTRAINT {name} CHECK (((length({col}) >= 1) AND (length({col}) <= 128) AND ({col} = btrim({col})))),'
+                  if text.count(old) + text.count(new) != 1:
+                      raise SystemExit(f'Unexpected constraint definition: {side}: {name}')
+                  text = text.replace(old, new)
+              Path(f'recovery-logs/{side}-schema-normalized.txt').write_text(text)
+          PY
+          diff -u recovery-logs/source-schema-normalized.txt recovery-logs/target-schema-normalized.txt
           sql "$target" < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
           echo 'PASS: independent cluster logical recovery, data, schema and tenant assertions' | tee recovery-logs/result.txt
       - uses: actions/upload-artifact@v6
