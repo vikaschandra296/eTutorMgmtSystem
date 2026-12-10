@@ -13,7 +13,7 @@ Goal: a commercially deployable multi-tenant education management product, not a
 |---|---|---|
 | Fresh migrations and regression | Verified in extended CI | Maintain both versions and audit other workflows |
 | Historical DB-T001–312 | Open | Recover originals or document traceability and risk-based replacement without claiming original execution |
-| Backup and restore | Open | Automated logical restore into clean database; compare data, roles, RLS and financial invariants |
+| Backup and restore | Logical recovery verified; production DR open | Run 48498542204 passed independent cluster restore, schema/data comparison and financial/RLS assertions on PG16/18; PITR, retention and production recovery targets remain open |
 | Upgrade readiness | Open | Representative populated database upgrade, rollback/recovery rehearsal |
 | Endurance | Open | Defined workload, sustained concurrency, latency, errors, resource use and invariants |
 | Security | Open | Least privilege, secrets, tenant isolation, operational access review |
@@ -37,3 +37,9 @@ Proposed targets pending workload and stakeholder approval: 99.9% availability, 
 4. Deliver first customer-facing vertical slice in staging, then iterate toward pilot and commercial release.
 
 Do not interpret passing database CI as product launch approval. No market research, customer acceptance, or production deployment is certified by this document.
+
+## Logical recovery evidence (2026-12-10)
+- Workflow: https://github.com/vikaschandra296/eTutorMgmtSystem/actions/runs/48498542204
+- Commit: d36a515640743563c94509b402765196a0f0340d.
+- PG16 restore 4 seconds, artifact 16379261189; PG18 restore 3 seconds, artifact 16379740350. Small synthetic dataset only; backup duration rounded to zero seconds.
+- Both jobs passed independent cluster logical recovery, data, schema and tenant assertions. Production RPO/RTO, PITR and off-site encrypted retention are not certified.
