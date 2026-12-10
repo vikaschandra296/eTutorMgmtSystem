@@ -1,0 +1,3 @@
+# Pooled JDBC runtime acceptance
+
+Use a restricted nonowner NOBYPASSRLS login, never migration credentials. Hikari maximumPoolSize=1 for deterministic reuse. Assert same pg_backend_pid across transactions. Bind app.tenant_id with parameterized set_config(..., true) inside the transaction. Verify active membership and permission before business SQL; missing or malformed tenant context must fail closed. Commit tenant A, borrow again without context and assert zero visible rows; bind tenant B and assert only B rows; rollback and repeat missing context. Exercise exception rollback and concurrent borrowers separately. Run PostgreSQL 16 and 18. Do not grant runtime DDL or broad schema access. This is acceptance design, not executable evidence.
