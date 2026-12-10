@@ -50,6 +50,10 @@ class FlywayMigrationIT {
         flyway.validate();
         assertEquals(41, flyway.info().applied().length);
         verifyHibernateMapping();
+        TenantJpaJdbcTransactionProbe.run(
+            System.getenv("ETUTOR_MIGRATION_TEST_URL"),
+            System.getenv("ETUTOR_MIGRATION_TEST_USER"),
+            System.getenv("ETUTOR_MIGRATION_TEST_PASSWORD"));
     }
 
     private void verifyRestrictedRuntime(org.hibernate.SessionFactory factory) {
