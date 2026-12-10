@@ -1,0 +1,13 @@
+# Persistence and consistency policy
+
+JPA/Hibernate is the default for standard domain persistence. Use Spring JDBC for explicit SQL, financial invariants, bulk operations and PostgreSQL-specific locking where justified. Neither technology determines consistency. Use synchronous authoritative outcomes where required; asynchronous outbox processing only where delayed visibility is acceptable. Financial integrity, tenant isolation and authorization are never relaxed.
+
+Flyway owns schema changes, using the canonical versioned SQL migration directory and separate privileged deployment credentials. Hibernate validates mappings; no automatic DDL, open-session-in-view or shared entity/query cache. Do not baseline existing databases automatically.
+
+JPA and JDBC must share one datasource and transaction manager for atomic mixed operations. Bind verified tenant context transaction-locally before tenant SQL; do not reuse an EntityManager across tenants. Test same physical connection, rollback, flush ordering, tenant isolation and restricted role permissions on PostgreSQL 16 and 18. Do not expose entities in REST responses.
+
+The default application profile remains datasource-free. The explicit `runtime-db` profile creates a restricted PostgreSQL Hikari datasource and a JPA branch repository only when `ETUTOR_RUNTIME_DB_URL`, `ETUTOR_RUNTIME_DB_USER` and `ETUTOR_RUNTIME_DB_PASSWORD` are supplied; `ETUTOR_RUNTIME_DB_MAX_POOL` defaults to 10 and is bounded to 1–32. Remote JDBC connections require `sslmode=verify-full` and checked certificates. Runtime role validation rejects superuser, RLS bypass, schema/database CREATE and tenant-table ownership membership; this does not replace exact service-specific grant review. The datasource uses auto-commit disabled and startup Hibernate schema validation, not schema modification.
+
+`TenantTransactionRunner` begins the shared Spring transaction, binds `app.tenant_id` with a transaction-local parameterized `set_config`, and rejects nested tenant transactions. Only an identity/membership authorization service may supply its verified context to business operations. Tests on PostgreSQL 16 and 18 cover actual Spring profile startup, independent restricted-role login, JPA-to-JDBC visibility, tenant isolation, connection reuse and rollback. The `runtime-db` profile is a development integration target, **not an accepted production activation**. There is still no authorized business command service or production permission matrix, and enabling the profile must not be mistaken for go-live approval.
+
+External calls must not hold database locks; use transactional outbox and idempotent consumers.
