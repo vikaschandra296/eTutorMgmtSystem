@@ -1,0 +1,54 @@
+name: IAM security validation
+on:
+  push:
+    branches: [feature/04-security-hardening]
+    paths: ['docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/IAM_PRIVILEGE_PROBE.sql', '.github/workflows/iam-security-validation.yml']
+  pull_request:
+    paths: ['docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/IAM_PRIVILEGE_PROBE.sql', '.github/workflows/iam-security-validation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iam:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [16, 18]
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_USER: migration_admin
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: etutor_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U migration_admin -d etutor_test" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGUSER: migration_admin
+      PGPASSWORD: ci_only_password
+      PGDATABASE: etutor_test
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply schema and execute restricted-role probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(docs/04-database/DB_MIGRATIONS/V*.sql)
+          test "${#files[@]}" -eq 41
+          for version in $(seq -w 1 41); do
+            matches=(docs/04-database/DB_MIGRATIONS/V0${version}__*.sql)
+            test "${#matches[@]}" -eq 1
+          done
+          for file in "${files[@]}"; do
+            psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$file"
+          done
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/IAM_PRIVILEGE_PROBE.sql 2>&1 | tee iam-probe.log
+          grep -F 'PASS: IAM probe missing context' iam-probe.log
+          grep -F 'PASS: IAM probe tenant A and denied writes' iam-probe.log
+          grep -F 'PASS: IAM probe tenant B' iam-probe.log
