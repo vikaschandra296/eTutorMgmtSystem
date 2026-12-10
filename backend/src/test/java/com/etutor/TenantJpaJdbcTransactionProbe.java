@@ -170,7 +170,7 @@ final class TenantJpaJdbcTransactionProbe {
         // Verify actual application wiring, not only a manually constructed JPA manager.
         try (var context = new SpringApplicationBuilder(EtutorApplication.class)
                 .profiles("runtime-db")
-                .initializers(context -> ((GenericApplicationContext) context)
+                .initializers(application -> ((GenericApplicationContext) application)
                     .registerBean(JwtDecoder.class, () -> token -> Jwt.withTokenValue(token)
                         .header("alg", "test")
                         .issuer("https://issuer.example.invalid")
