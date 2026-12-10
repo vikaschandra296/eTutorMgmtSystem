@@ -211,7 +211,9 @@ final class TenantJpaJdbcTransactionProbe {
             var writeTransaction = new TransactionTemplate(context.getBean(JpaTransactionManager.class));
             writeTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
             var jdbc = context.getBean(JdbcTemplate.class);
-            assertThrows(IllegalStateException.class, () -> writer.compareAndSet(b, branchId, 12, 0, 13));
+            var wrongTransaction = assertThrows(org.springframework.dao.InvalidDataAccessApiUsageException.class,
+                () -> writer.compareAndSet(b, branchId, 12, 0, 13));
+            assertInstanceOf(IllegalStateException.class, wrongTransaction.getCause());
             var updated = writeTransaction.execute(status -> {
                 bind(jdbc, b);
                 return writer.compareAndSet(b, branchId, 12, 0, 13).orElseThrow();
