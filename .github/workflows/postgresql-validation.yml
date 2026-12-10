@@ -1,7 +1,7 @@
 name: PostgreSQL migration validation
 on:
   push:
-    branches: ['feature/04-database-foundation', develop]
+    branches: ['feature/04-database-foundation', 'integration/product-foundation', develop]
     paths: ['docs/04-database/**', '.github/workflows/postgresql-validation.yml']
   pull_request:
     paths: ['docs/04-database/**', '.github/workflows/postgresql-validation.yml']
