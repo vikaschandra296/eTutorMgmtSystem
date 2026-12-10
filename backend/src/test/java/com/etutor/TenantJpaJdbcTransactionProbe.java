@@ -1,6 +1,15 @@
 package com.etutor;
 
 import com.etutor.institution.domain.Branch;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import org.springframework.boot.web.context.WebServerApplicationContext;
+import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import com.etutor.institution.persistence.JpaBranchRepository;
 import com.etutor.shared.persistence.RuntimeRoleSafety;
 import com.etutor.shared.persistence.TenantTransactionRunner;
@@ -157,15 +166,24 @@ final class TenantJpaJdbcTransactionProbe {
                 factoryBean.destroy();
             }
         }
+        seedCapacityRead(url, migrationUser, migrationPassword, b, branchId);
         // Verify actual application wiring, not only a manually constructed JPA manager.
         try (var context = new SpringApplicationBuilder(EtutorApplication.class)
                 .profiles("runtime-db")
+                .initializers(context -> ((GenericApplicationContext) context)
+                    .registerBean(JwtDecoder.class, () -> token -> Jwt.withTokenValue(token)
+                        .header("alg", "test")
+                        .issuer("https://issuer.example.invalid")
+                        .subject("capacity-probe")
+                        .claim("tenant_id", token)
+                        .build()))
                 .properties("server.port=0",
                     "ETUTOR_RUNTIME_DB_URL=" + url,
                     "ETUTOR_RUNTIME_DB_USER=" + ROLE,
                     "ETUTOR_RUNTIME_DB_PASSWORD=" + runtimePassword,
                     "ETUTOR_RUNTIME_DB_MAX_POOL=1")
                 .run()) {
+            verifyCapacityRead((WebServerApplicationContext) context, a, b, branchId);
             var runner = context.getBean(TenantTransactionRunner.class);
             var repository = context.getBean(BranchRepository.class);
             var tenantA = new VerifiedTenantContext(a, UUID.randomUUID(),
@@ -183,6 +201,61 @@ final class TenantJpaJdbcTransactionProbe {
                 return null;
             });
         }
+    }
+
+    private static void seedCapacityRead(String url, String user, String password,
+            UUID tenant, UUID branch) throws Exception {
+        var jdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(url, user, password));
+        UUID year = UUID.randomUUID(), program = UUID.randomUUID();
+        UUID membership = UUID.randomUUID(), role = UUID.randomUUID();
+        UUID otherBranch = UUID.randomUUID();
+        jdbc.execute("GRANT USAGE ON SCHEMA iam, academic TO " + ROLE);
+        jdbc.execute("""
+            GRANT SELECT ON iam.membership, iam.membership_role, iam.role_permission, iam.branch_grant,
+            academic.learning_group, academic.capacity_guard TO
+            """ + ROLE);
+        jdbc.update("INSERT INTO academic.academic_year VALUES (?, ?, 'PROBE', DATE '2026-01-01', DATE '2026-12-31', 'ACTIVE')",
+            tenant, year);
+        jdbc.update("INSERT INTO academic.program VALUES (?, ?, 'PROBE', 'Capacity probe', 'SCHOOL')", tenant, program);
+        jdbc.update("INSERT INTO academic.learning_group (tenant_id,id,branch_id,year_id,program_id,code,capacity) VALUES (?,?,?,?,?,'PROBE',12)",
+            tenant, branch, branch, year, program);
+        jdbc.update("INSERT INTO institution.branch (tenant_id,id,code,name,status) VALUES (?,?,'CAP_PROBE','Other branch','ACTIVE')",
+            tenant, otherBranch);
+        jdbc.update("INSERT INTO academic.learning_group (tenant_id,id,branch_id,year_id,program_id,code,capacity) VALUES (?,?,?,?,?,'PRIVATE',5)",
+            tenant, new UUID(0, 42), otherBranch, year, program);
+        jdbc.update("INSERT INTO iam.membership (tenant_id,id,issuer,subject,status) VALUES (?,?,'https://issuer.example.invalid','capacity-probe','ACTIVE')",
+            tenant, membership);
+        jdbc.update("INSERT INTO iam.role VALUES (?,?,'CAPACITY_PROBE')", tenant, role);
+        jdbc.update("INSERT INTO iam.membership_role VALUES (?,?,?)", tenant, membership, role);
+        jdbc.update("INSERT INTO iam.role_permission VALUES (?,?,'academic.capacity.manage')", tenant, role);
+        jdbc.update("INSERT INTO iam.branch_grant VALUES (?,?,?)", tenant, membership, branch);
+    }
+
+    private static void verifyCapacityRead(WebServerApplicationContext context, UUID otherTenant,
+            UUID tenant, UUID group) throws Exception {
+        var root = "http://localhost:" + context.getWebServer().getPort() + "/v1/academic/learning-groups/";
+        var uri = URI.create(root + group + "/capacity");
+        try (var client = HttpClient.newHttpClient()) {
+            var response = readCapacity(client, uri, tenant);
+            assertEquals(200, response.statusCode(), response.body());
+            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+            var body = new ObjectMapper().readTree(response.body());
+            assertEquals(group.toString(), body.required("id").asText());
+            assertEquals(12, body.required("capacity").intValue());
+            assertEquals(0L, body.required("revision").longValue());
+            assertEquals(403, readCapacity(client, uri, otherTenant).statusCode());
+            assertEquals(404, readCapacity(client, URI.create(root + new UUID(0, 42) + "/capacity"), tenant).statusCode());
+            assertEquals(404, readCapacity(client, URI.create(root + UUID.randomUUID() + "/capacity"), tenant).statusCode());
+            assertEquals(400, readCapacity(client, URI.create(root + "invalid/capacity"), tenant).statusCode());
+            var anonymous = client.send(HttpRequest.newBuilder(uri).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, anonymous.statusCode());
+            assertTrue(anonymous.headers().firstValue("Content-Type").orElseThrow().startsWith("application/problem+json"));
+        }
+    }
+
+    private static HttpResponse<String> readCapacity(HttpClient client, URI uri, UUID tenant) throws Exception {
+        return client.send(HttpRequest.newBuilder(uri).header("Authorization", "Bearer " + tenant).build(),
+            HttpResponse.BodyHandlers.ofString());
     }
 
     private static void bind(JdbcTemplate jdbc, UUID tenant) {
