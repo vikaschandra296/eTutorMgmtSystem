@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -77,6 +78,36 @@ public class OnboardingWrites {
                 tenant, id, member, email);
             return new Invitation(id, "PENDING");
         }, Invitation::invitationId);
+    }
+
+    public record Acceptance(UUID membershipId, String status) {}
+
+    public Acceptance acceptInvitation(Authentication authentication, UUID invitation) {
+        var actor = actors.resolve(authentication);
+        var claims = ((JwtAuthenticationToken) authentication).getToken().getClaims();
+        if (!Boolean.TRUE.equals(claims.get("email_verified"))
+                || !(claims.get("email") instanceof String email) || email.isBlank()
+                || email.indexOf(0) >= 0 || email.codePointCount(0, email.length()) > 254) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Verified email required.");
+        }
+        UUID tenant = actors.tenantId(authentication);
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return transactions.executeAuthorizedWrite(tenant, () -> new Acceptance(
+                    jdbc.queryForObject("SELECT iam.accept_admin_invitation(?, ?, ?, ?)",
+                        UUID.class, invitation, actor.issuer(), actor.subject(), email), "ACCEPTED"));
+            } catch (RuntimeException failure) {
+                String state = sqlState(failure);
+                if (attempt < 3 && List.of("40001", "40P01").contains(state)) {
+                    continue;
+                }
+                throw switch (state) {
+                    case "P0002" -> unavailable();
+                    case "23514", "40001", "40P01" -> conflict();
+                    default -> translate(failure);
+                };
+            }
+        }
     }
 
     public Receipt createYear(Authentication auth, String key, String code, java.time.LocalDate starts,

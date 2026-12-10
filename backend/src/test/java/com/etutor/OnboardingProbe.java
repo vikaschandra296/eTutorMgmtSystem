@@ -20,13 +20,15 @@ final class OnboardingProbe {
     private static final String SUBJECT = "capacity-probe";
 
     static void run(String url, String user, String password, String role, UUID tenant, UUID branch,
-            String patchBase, String jwt, String otherTenant) throws Exception {
+            String patchBase, String jwt, String otherTenant, String invitee, String wrongEmail,
+            String inviteeOtherTenant) throws Exception {
         var admin = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
         admin.execute("GRANT USAGE ON SCHEMA platform TO " + role);
         admin.execute("""
             GRANT EXECUTE ON FUNCTION platform.active_runtime_tenant(),
             platform.request_tenant_provisioning(text,text,text,bytea,text,text), platform.activate_tenant(text,text,uuid) TO
             """ + role);
+        admin.execute("GRANT EXECUTE ON FUNCTION iam.accept_admin_invitation(uuid,text,text,text) TO " + role);
         admin.execute("GRANT INSERT ON iam.admin_invitation, academic.academic_year, academic.program, academic.learning_group TO " + role);
         admin.execute("GRANT SELECT (tenant_id,id) ON academic.academic_year, academic.program TO " + role);
         UUID member = admin.queryForObject("SELECT id FROM iam.membership WHERE tenant_id=? AND issuer=? AND subject=?",
@@ -83,6 +85,31 @@ final class OnboardingProbe {
                 UUID.class, tenant, invitation));
             assertStatus(409, client, base, "v1/institution/admin-invitations", jwt, "different",
                 Map.of("email", "ADMIN@example.invalid"));
+
+            UUID adminRole = UUID.randomUUID();
+            admin.update("INSERT INTO iam.role VALUES (?,?,'INSTITUTION_ADMIN')", tenant, adminRole);
+            String acceptance = "v1/institution/admin-invitations/" + invitation + "/acceptance";
+            assertStatus(403, client, base, acceptance, jwt, "accept", Map.of());
+            assertStatus(404, client, base, acceptance, wrongEmail, "accept", Map.of());
+            assertStatus(404, client, base, acceptance, inviteeOtherTenant, "accept", Map.of());
+            admin.update("UPDATE iam.admin_invitation SET created_at=clock_timestamp()-interval '8 days' WHERE tenant_id=? AND id=?",
+                tenant, invitation);
+            assertStatus(409, client, base, acceptance, invitee, "accept", Map.of());
+            admin.update("UPDATE iam.admin_invitation SET created_at=clock_timestamp() WHERE tenant_id=? AND id=?",
+                tenant, invitation);
+            var accepted = create(200, client, base, acceptance, invitee, "accept", Map.of());
+            assertEquals("ACCEPTED", accepted.required("status").asText());
+            UUID acceptedMember = UUID.fromString(accepted.required("membershipId").asText());
+            assertEquals(1, admin.queryForObject("""
+                SELECT count(*) FROM iam.membership_role
+                WHERE tenant_id=? AND membership_id=? AND role_id=?
+                """, Integer.class, tenant, acceptedMember, adminRole));
+            assertEquals(acceptedMember, admin.queryForObject("""
+                SELECT accepted_membership_id FROM iam.admin_invitation
+                WHERE tenant_id=? AND id=? AND status='ACCEPTED'
+                """, UUID.class, tenant, invitation));
+            admin.update("UPDATE iam.membership SET status='REVOKED' WHERE tenant_id=? AND id=?", tenant, acceptedMember);
+            assertStatus(409, client, base, acceptance, invitee, "accept", Map.of());
 
             var branchInput = Map.of("code", "ONBOARD", "name", "Onboarding Branch");
             assertStatus(400, client, base, "v1/institution/branches", jwt, "create",

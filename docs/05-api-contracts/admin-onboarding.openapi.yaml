@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Administrator onboarding
   version: 0.1.0
-  description: Creates a durable pending administrator invitation. Delivery and acceptance are outside this operation.
+  description: Creates a durable pending administrator invitation. A separate operation accepts the invitation. Delivery is handled separately.
 paths:
   /v1/institution/admin-invitations:
     post:
@@ -66,6 +66,63 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: Invitation or idempotency conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/institution/admin-invitations/{invitationId}/acceptance:
+    post:
+      operationId: acceptInstitutionAdministratorInvitation
+      description: Requires a signed tenant claim and a verified email matching the invitation. Accept within seven days. Acceptance creates or reuses an active membership and assigns the tenant's configured INSTITUTION_ADMIN role. The same active recipient can replay a completed acceptance.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Invitation accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [membershipId, status]
+                properties:
+                  membershipId:
+                    type: string
+                    format: uuid
+                  status:
+                    const: ACCEPTED
+        '400':
+          description: Malformed invitation identifier
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Verified tenant claim and email required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Invitation unavailable to the authenticated recipient
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Invitation or membership ineligible, or administrator role unavailable
           content:
             application/problem+json:
               schema:

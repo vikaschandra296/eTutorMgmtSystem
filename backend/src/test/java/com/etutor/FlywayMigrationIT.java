@@ -12,8 +12,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfEnvironmentVariable(named = "ETUTOR_MIGRATION_TEST_URL", matches = ".+")
 class FlywayMigrationIT {
-    private static final int EXPECTED_MIGRATIONS = 45;
-    private static final MigrationVersion EXPECTED_VERSION = MigrationVersion.fromVersion("45");
+    private static final int EXPECTED_MIGRATIONS = 46;
+    private static final MigrationVersion EXPECTED_VERSION = MigrationVersion.fromVersion("46");
 
     @Test
     void migratesCanonicalBaselineAndValidatesRepeat(@TempDir Path copy) throws Exception {
