@@ -4,7 +4,7 @@ on:
   push:
     branches: ['feature/04-database-foundation']
     paths: ['.github/workflows/postgresql-scalability.yml']
-# Benefit fixture diagnostic benchmark: retain the same dataset, SQL and timeout.
+# Benefit DML plan and trigger timing diagnostic: retain the same dataset, SQL and timeout.
 permissions:
   contents: read
 jobs:
