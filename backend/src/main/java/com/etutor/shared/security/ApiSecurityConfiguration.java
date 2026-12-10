@@ -40,7 +40,8 @@ public class ApiSecurityConfiguration {
                     bearer.commence(request, response, failure);
                     response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
                     json.writeValue(response.getOutputStream(),
-                        ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(response.getStatus()),\n                            "Bearer authentication failed."));
+                        ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(response.getStatus()),
+                            "Bearer authentication failed."));
                 })
                 .jwt(jwt -> jwt.decoder(decoder)));
         }
