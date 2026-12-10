@@ -25,7 +25,7 @@ final class OnboardingProbe {
         admin.execute("GRANT USAGE ON SCHEMA platform TO " + role);
         admin.execute("""
             GRANT EXECUTE ON FUNCTION platform.active_runtime_tenant(),
-            platform.request_tenant_provisioning(text,text,text,bytea,text,text) TO
+            platform.request_tenant_provisioning(text,text,text,bytea,text,text), platform.activate_tenant(text,text,uuid) TO
             """ + role);
         admin.execute("GRANT INSERT ON iam.admin_invitation, academic.academic_year, academic.program, academic.learning_group TO " + role);
         admin.execute("GRANT SELECT (tenant_id,id) ON academic.academic_year, academic.program TO " + role);
@@ -53,7 +53,24 @@ final class OnboardingProbe {
             assertEquals("PROVISIONING", admin.queryForObject("SELECT status FROM platform.tenant WHERE id=?",
                 String.class, UUID.fromString(tenantBody.required("tenantId").asText())));
             assertStatus(409, client, base, "v1/platform/tenants", jwt, "another", provision);
+            UUID provisioned = UUID.fromString(tenantBody.required("tenantId").asText());
+            String activation = "v1/platform/tenants/" + provisioned + "/activation";
+            assertStatus(401, client, base, activation, null, "activation", Map.of());
+            assertStatus(403, client, base, activation, jwt, "activation", Map.of());
+            admin.update("UPDATE platform.provisioning_actor SET can_activate=true WHERE issuer=? AND subject=?", ISSUER, SUBJECT);
+            assertStatus(400, client, base, "v1/platform/tenants/invalid/activation", jwt, "activation", Map.of());
+            assertStatus(404, client, base, "v1/platform/tenants/" + UUID.randomUUID() + "/activation",
+                jwt, "activation", Map.of());
+            var active = assertStatus(200, client, base, activation, jwt, "activation", Map.of());
+            assertEquals(provisioned.toString(), active.required("tenantId").asText());
+            assertEquals("ACTIVE", active.required("status").asText());
+            assertEquals(1, active.required("version").longValue());
+            assertEquals(active, assertStatus(200, client, base, activation, otherTenant, "repeat", Map.of()));
+            assertEquals(1L, admin.queryForObject("SELECT version FROM platform.tenant WHERE id=?", Long.class, provisioned));
+            admin.update("UPDATE platform.tenant SET status='SUSPENDED' WHERE id=?", provisioned);
+            assertStatus(409, client, base, activation, jwt, "activation", Map.of());
             admin.update("UPDATE platform.provisioning_actor SET enabled=false WHERE issuer=? AND subject=?", ISSUER, SUBJECT);
+            assertStatus(403, client, base, activation, jwt, "activation", Map.of());
             assertStatus(403, client, base, "v1/platform/tenants", jwt, "create", provision);
 
             var invite = Map.of("email", "admin@example.invalid");

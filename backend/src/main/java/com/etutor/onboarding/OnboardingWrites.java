@@ -52,6 +52,24 @@ public class OnboardingWrites {
         }
     }
 
+    public record Activation(UUID tenantId, String status, long version) {}
+
+    @Transactional
+    public Activation activate(Authentication authentication, UUID tenantId) {
+        var actor = actors.resolve(authentication);
+        try {
+            long version = jdbc.queryForObject("SELECT platform.activate_tenant(?, ?, ?)",
+                Long.class, actor.issuer(), actor.subject(), tenantId);
+            return new Activation(tenantId, "ACTIVE", version);
+        } catch (RuntimeException failure) {
+            throw switch (sqlState(failure)) {
+                case "P0002" -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Tenant unavailable.");
+                case "23514" -> new ResponseStatusException(HttpStatus.CONFLICT, "Tenant is not eligible for activation.");
+                default -> translate(failure);
+            };
+        }
+    }
+
     public Invitation invite(Authentication auth, String key, String email) {
         return execute(auth, key, "iam.admin.invite", List.of(email), Invitation.class, 202, (tenant, member) -> {
             UUID id = UUID.randomUUID();

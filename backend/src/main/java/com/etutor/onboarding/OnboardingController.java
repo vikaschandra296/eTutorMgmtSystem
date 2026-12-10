@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -41,6 +42,11 @@ public class OnboardingController {
             throw invalid();
         }
         return writes.provision(auth, key, slug, text(body, "displayName", 200));
+    }
+
+    @PostMapping("/v1/platform/tenants/{tenantId}/activation")
+    public OnboardingWrites.Activation activate(Authentication auth, @PathVariable String tenantId) {
+        return writes.activate(auth, uuid(tenantId));
     }
 
     @PostMapping(path = "/v1/institution/admin-invitations", consumes = JSON)
@@ -130,7 +136,10 @@ public class OnboardingController {
     }
 
     private static UUID uuid(JsonNode body, String field) {
-        String value = text(body, field, 36);
+        return uuid(text(body, field, 36));
+    }
+
+    private static UUID uuid(String value) {
         try {
             UUID id = UUID.fromString(value);
             if (id.toString().equalsIgnoreCase(value)) {
