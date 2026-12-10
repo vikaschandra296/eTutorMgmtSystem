@@ -19,6 +19,16 @@ BEGIN
   IF SQLERRM <> 'Learning group capacity exceeded' THEN RAISE; END IF;
  END;
  IF (SELECT count(*) FROM student.enrollment WHERE tenant_id=t AND group_id=g)<>1 THEN RAISE EXCEPTION 'Invalid final occupancy'; END IF;
+ UPDATE academic.learning_group SET capacity=2 WHERE tenant_id=t AND id=g;
+ INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,starts_on,status) VALUES(t,gen_random_uuid(),s2,g,'2027-01-01','ACTIVE');
+ BEGIN
+  UPDATE academic.learning_group SET capacity=1 WHERE tenant_id=t AND id=g;
+  RAISE EXCEPTION 'Unsafe capacity reduction succeeded';
+ EXCEPTION WHEN check_violation THEN
+  IF SQLERRM <> 'Learning group capacity exceeded' THEN RAISE; END IF;
+ END;
+ IF (SELECT capacity FROM academic.learning_group WHERE tenant_id=t AND id=g)<>2 THEN RAISE EXCEPTION 'Capacity rollback failed'; END IF;
+ RAISE NOTICE 'PASS: capacity reduction rejected and rolled back';
  RAISE NOTICE 'PASS: capacity smoke direct enrollment and rollback';
 END $$;
 ROLLBACK;
