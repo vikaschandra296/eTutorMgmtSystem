@@ -256,6 +256,9 @@ class FinancialWorkloadTest {
             c.setAutoCommit(false);
             if(EXTENDED) {
                 q.execute("LOAD 'auto_explain'");
+                // Candidate experiment only: avoid generic cached plans in this fixture session.
+                q.execute("SET plan_cache_mode = force_custom_plan");
+                System.out.println("BENEFIT_CANDIDATE: plan_cache_mode=force_custom_plan");
                 q.execute("SET auto_explain.log_level = 'notice'");
                 q.execute("SET auto_explain.log_analyze = on");
                 q.execute("SET auto_explain.log_buffers = on");
