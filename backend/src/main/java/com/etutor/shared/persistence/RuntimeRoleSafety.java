@@ -28,7 +28,7 @@ public final class RuntimeRoleSafety {
                      WHERE n.nspname IN ('platform','institution','iam','academic',
                        'admission','student','finance','hr','integration')
                        AND c.relkind IN ('r','p')
-                       AND pg_has_role(current_user, c.relowner, 'MEMBER')
+                       AND pg_has_role(r.oid, c.relowner, 'MEMBER')
                    )
             FROM pg_roles r WHERE r.rolname=current_user
             """;
