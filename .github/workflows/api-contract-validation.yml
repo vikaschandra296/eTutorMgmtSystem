@@ -26,3 +26,5 @@ jobs:
           for spec in "${specs[@]}"; do
             openapi-spec-validator "$spec"
           done
+      - name: Academic security and concurrency contract assertions
+        run: python docs/05-api-contracts/validation/academic_contract_assertions.py
