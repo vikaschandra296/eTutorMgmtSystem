@@ -52,6 +52,49 @@ class FlywayMigrationIT {
         verifyHibernateMapping();
     }
 
+    private void verifyRestrictedRuntime(org.hibernate.SessionFactory factory) {
+        // Disposable CI database only. The role cannot own or bypass tenant tables.
+        try (var session = factory.openSession()) {
+            var tx = session.beginTransaction();
+            session.doWork(connection -> {
+                try (var statement = connection.createStatement()) {
+                    statement.execute("CREATE ROLE etutor_jpa_probe NOLOGIN NOSUPERUSER NOBYPASSRLS");
+                    statement.execute("GRANT USAGE ON SCHEMA institution TO etutor_jpa_probe");
+                    statement.execute("GRANT SELECT, INSERT ON institution.branch TO etutor_jpa_probe");
+                    statement.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES ('a4300000-0000-4000-8000-000000000001','jpa-probe-a','Synthetic A','ACTIVE'),('a4300000-0000-4000-8000-000000000002','jpa-probe-b','Synthetic B','ACTIVE')");
+                    statement.execute("SET LOCAL ROLE etutor_jpa_probe");
+                }
+            });
+            var a = java.util.UUID.fromString("a4300000-0000-4000-8000-000000000001");
+            var b = java.util.UUID.fromString("a4300000-0000-4000-8000-000000000002");
+            var id = java.util.UUID.randomUUID();
+            var repository = new com.etutor.institution.persistence.JpaBranchRepository(session);
+            assertTrue(repository.findById(a,id).isEmpty());
+            session.doWork(connection -> {
+                try (var statement = connection.prepareStatement("SELECT set_config('app.tenant_id', ?, true)")) {
+                    statement.setString(1,a.toString());
+                    statement.execute();
+                }
+            });
+            var branch = new com.etutor.institution.domain.Branch(a,id,"MAIN","Main",com.etutor.institution.domain.Branch.Status.ACTIVE,0);
+            assertEquals(branch,repository.insert(branch));
+            session.clear();
+            assertEquals(branch,repository.findById(a,id).orElseThrow());
+            assertTrue(repository.findById(b,id).isEmpty());
+            session.doWork(connection -> {
+                try (var statement = connection.prepareStatement("SELECT count(*) FROM institution.branch WHERE tenant_id=? AND id=?")) {
+                    statement.setObject(1,a);
+                    statement.setObject(2,id);
+                    try (var rows = statement.executeQuery()) {
+                        assertTrue(rows.next());
+                        assertEquals(1,rows.getInt(1));
+                    }
+                }
+            });
+            tx.rollback();
+        }
+    }
+
     private void verifyHibernateMapping() {
         var registry = new org.hibernate.boot.registry.StandardServiceRegistryBuilder()
             .applySetting("hibernate.connection.url", System.getenv("ETUTOR_MIGRATION_TEST_URL"))
@@ -66,6 +109,8 @@ class FlywayMigrationIT {
                 .addAnnotatedClass(com.etutor.institution.persistence.BranchEntity.class)
                 .buildMetadata().buildSessionFactory()) {
                 assertTrue(factory.isOpen());
+                verifyRestrictedRuntime(factory);
+
             }
         } finally {
             org.hibernate.boot.registry.StandardServiceRegistryBuilder.destroy(registry);
