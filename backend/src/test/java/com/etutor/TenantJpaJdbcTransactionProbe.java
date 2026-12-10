@@ -238,6 +238,9 @@ final class TenantJpaJdbcTransactionProbe {
             CapacityPatchProbe.run(url, migrationUser, migrationPassword, b, branchId, patchBase,
                 token(new RSASSASigner(trusted.getPrivate()), b, AUDIENCE),
                 token(new RSASSASigner(trusted.getPrivate()), a, AUDIENCE));
+            OnboardingProbe.run(url, migrationUser, migrationPassword, ROLE, b, branchId, patchBase,
+                token(new RSASSASigner(trusted.getPrivate()), b, AUDIENCE),
+                token(new RSASSASigner(trusted.getPrivate()), a, AUDIENCE));
             var runner = context.getBean(TenantTransactionRunner.class);
             var repository = context.getBean(BranchRepository.class);
             var tenantA = new VerifiedTenantContext(a, UUID.randomUUID(),

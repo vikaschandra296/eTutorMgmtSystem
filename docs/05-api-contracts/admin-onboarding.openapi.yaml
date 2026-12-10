@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Administrator onboarding
   version: 0.1.0
-  description: Draft contract; invitation delivery and acceptance are not implemented.
+  description: Creates a durable pending administrator invitation. Delivery and acceptance are outside this operation.
 paths:
   /v1/institution/admin-invitations:
     post:
@@ -48,15 +48,50 @@ paths:
                     const: PENDING
         '400':
           description: Invalid request
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
           description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
           description: Invitation permission required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: Invitation or idempotency conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference

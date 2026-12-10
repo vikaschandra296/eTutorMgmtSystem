@@ -1,0 +1,130 @@
+package com.etutor;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class OnboardingProbe {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String ISSUER = "https://issuer.example.invalid";
+    private static final String SUBJECT = "capacity-probe";
+
+    static void run(String url, String user, String password, String role, UUID tenant, UUID branch,
+            String patchBase, String jwt, String otherTenant) throws Exception {
+        var admin = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+        admin.execute("GRANT USAGE ON SCHEMA platform TO " + role);
+        admin.execute("""
+            GRANT EXECUTE ON FUNCTION platform.active_runtime_tenant(),
+            platform.request_tenant_provisioning(text,text,text,bytea,text,text) TO
+            """ + role);
+        admin.execute("GRANT INSERT ON iam.admin_invitation, academic.academic_year, academic.program, academic.learning_group TO " + role);
+        admin.execute("GRANT SELECT (tenant_id,id) ON academic.academic_year, academic.program TO " + role);
+        UUID member = admin.queryForObject("SELECT id FROM iam.membership WHERE tenant_id=? AND issuer=? AND subject=?",
+            UUID.class, tenant, ISSUER, SUBJECT);
+        UUID memberRole = admin.queryForObject("SELECT role_id FROM iam.membership_role WHERE tenant_id=? AND membership_id=?",
+            UUID.class, tenant, member);
+        for (String permission : new String[]{"iam.admin.invite", "institution.branch.create", "academic.year.create",
+                "academic.program.create", "academic.group.create"}) {
+            admin.update("INSERT INTO iam.role_permission VALUES (?,?,?)", tenant, memberRole, permission);
+        }
+        // The capacity probe revokes this grant to check replay authorization.
+        admin.update("INSERT INTO iam.branch_grant VALUES (?,?,?)", tenant, member, branch);
+        String base = URI.create(patchBase).resolve("/").toString();
+        try (var client = HttpClient.newHttpClient()) {
+            var provision = Map.of("slug", "onboarding-probe", "displayName", "Onboarding Probe");
+            assertStatus(401, client, base, "v1/platform/tenants", null, "create", provision);
+            assertStatus(403, client, base, "v1/platform/tenants", jwt, "create", provision);
+            admin.update("INSERT INTO platform.provisioning_actor(issuer,subject) VALUES (?,?)", ISSUER, SUBJECT);
+            var tenantBody = create(202, client, base, "v1/platform/tenants", jwt, "create", provision);
+            assertEquals("PROVISIONING", tenantBody.required("status").asText());
+            assertEquals(tenantBody, create(202, client, base, "v1/platform/tenants", otherTenant, "create", provision));
+            assertStatus(409, client, base, "v1/platform/tenants", jwt, "create",
+                Map.of("slug", "changed-slug", "displayName", "Other"));
+            assertEquals("PROVISIONING", admin.queryForObject("SELECT status FROM platform.tenant WHERE id=?",
+                String.class, UUID.fromString(tenantBody.required("tenantId").asText())));
+            assertStatus(409, client, base, "v1/platform/tenants", jwt, "another", provision);
+            admin.update("UPDATE platform.provisioning_actor SET enabled=false WHERE issuer=? AND subject=?", ISSUER, SUBJECT);
+            assertStatus(403, client, base, "v1/platform/tenants", jwt, "create", provision);
+
+            var invite = Map.of("email", "admin@example.invalid");
+            assertStatus(403, client, base, "v1/institution/admin-invitations", otherTenant, "create", invite);
+            assertStatus(400, client, base, "v1/institution/admin-invitations", jwt, "create", Map.of("email", "bad"));
+            var invited = create(202, client, base, "v1/institution/admin-invitations", jwt, "create", invite);
+            assertEquals("PENDING", invited.required("status").asText());
+            UUID invitation = UUID.fromString(invited.required("invitationId").asText());
+            assertEquals(member, admin.queryForObject("SELECT invited_by FROM iam.admin_invitation WHERE tenant_id=? AND id=?",
+                UUID.class, tenant, invitation));
+            assertStatus(409, client, base, "v1/institution/admin-invitations", jwt, "different",
+                Map.of("email", "ADMIN@example.invalid"));
+
+            var branchInput = Map.of("code", "ONBOARD", "name", "Onboarding Branch");
+            assertStatus(400, client, base, "v1/institution/branches", jwt, "create",
+                Map.of("code", "EXTRA", "name", "Onboarding Branch", "tenantId", tenant));
+            var newBranch = create(201, client, base, "v1/institution/branches", jwt, "create", branchInput);
+            assertEquals("ONBOARD", newBranch.required("code").asText());
+            assertEquals("Onboarding Branch", newBranch.required("name").asText());
+            assertEquals("ACTIVE", newBranch.required("status").asText());
+            assertEquals(0, newBranch.required("version").intValue());
+            UUID.fromString(newBranch.required("id").asText());
+            assertStatus(409, client, base, "v1/institution/branches", jwt, "duplicate", branchInput);
+
+            assertStatus(400, client, base, "v1/academic/academic-years", jwt, "create",
+                Map.of("code", "BAD", "startsOn", "2028-09-01", "endsOn", "2028-01-01"));
+            var year = create(201, client, base, "v1/academic/academic-years", jwt, "create",
+                Map.of("code", "AY-28", "startsOn", "2028-01-01", "endsOn", "2028-12-31"));
+            assertEquals("DRAFT", year.required("status").asText());
+            var program = create(201, client, base, "v1/academic/programs", jwt, "create",
+                Map.of("code", "SCHOOL-28", "name", "School", "kind", "SCHOOL"));
+            assertStatus(400, client, base, "v1/academic/programs", jwt, "bad-kind",
+                Map.of("code", "BAD", "name", "Invalid", "kind", "OTHER"));
+            var groupInput = Map.of("branchId", branch, "yearId", year.required("id").asText(),
+                "programId", program.required("id").asText(), "code", "ONBOARD", "capacity", 12);
+            var group = create(201, client, base, "v1/academic/learning-groups", jwt, "create", groupInput);
+            assertEquals(12, admin.queryForObject("SELECT capacity FROM academic.learning_group WHERE tenant_id=? AND id=?",
+                Integer.class, tenant, UUID.fromString(group.required("id").asText())));
+            assertStatus(404, client, base, "v1/academic/learning-groups", jwt, "missing",
+                Map.of("branchId", branch, "yearId", UUID.randomUUID(),
+                    "programId", program.required("id").asText(), "code", "MISSING", "capacity", 12));
+            admin.update("DELETE FROM iam.branch_grant WHERE tenant_id=? AND branch_id=? AND membership_id=?", tenant, branch, member);
+            assertStatus(404, client, base, "v1/academic/learning-groups", jwt, "create", groupInput);
+            admin.update("UPDATE platform.tenant SET status='SUSPENDED' WHERE id=?", tenant);
+            assertStatus(403, client, base, "v1/institution/branches", jwt, "create", branchInput);
+            admin.update("UPDATE platform.tenant SET status='ACTIVE' WHERE id=?", tenant);
+        }
+    }
+
+    private static JsonNode create(int status, HttpClient client, String base, String path, String jwt, String key,
+            Map<String, ?> input) throws Exception {
+        var original = assertStatus(status, client, base, path, jwt, key, input);
+        assertEquals(original, assertStatus(status, client, base, path, jwt, key, input), "Replay must preserve the response");
+        return original;
+    }
+
+    private static JsonNode assertStatus(int status, HttpClient client, String base, String path, String jwt,
+            String key, Map<String, ?> input) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(25))
+            .header("Content-Type", "application/json").header("Idempotency-Key", key)
+            .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(input)));
+        if (jwt != null) {
+            request.header("Authorization", "Bearer " + jwt);
+        }
+        var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(status, response.statusCode(), response.body());
+        var body = JSON.readTree(response.body());
+        if (status >= 400) {
+            assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json"));
+            assertEquals(status, body.required("status").intValue());
+        }
+        return body;
+    }
+}

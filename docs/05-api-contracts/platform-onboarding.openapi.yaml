@@ -1,13 +1,13 @@
 openapi: 3.1.0
 info:
-  title: eTutor Platform Onboarding (draft)
+  title: eTutor Platform Onboarding
   version: 0.1.0
-  description: Preliminary contract; not an implemented or approved API.
+  description: Persists a provisioning request and reserves the tenant slug.
 paths:
   /v1/platform/tenants:
     post:
       operationId: requestTenantProvisioning
-      description: Requires verified platform provisioning permission, independent of tenant membership. Scope idempotency by authenticated platform actor and operation; identical payload replays original result, changed payload conflicts.
+      description: Requires a signed issuer and subject enabled in the platform provisioning allowlist, independent of tenant membership. Scope idempotency by authenticated platform actor and operation; identical payload replays original result, changed payload conflicts.
       security:
         - bearerAuth: []
       parameters:
@@ -51,15 +51,50 @@ paths:
                     const: PROVISIONING
         '400':
           description: Invalid request
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
           description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
           description: Platform provisioning permission required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: Slug or idempotency conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference

@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: Institution Setup (draft)
+  title: Institution Setup
   version: 0.1.0
-  description: Proposed contract aligned with V001 branch constraints. Tenant context derives from verified membership, never from request body.
+  description: Branch creation aligned with V001 constraints. Tenant context derives from verified membership, never from request body.
 security:
   - bearerAuth: []
 paths:
@@ -60,15 +60,50 @@ paths:
                     minimum: 0
         '400':
           description: Invalid request
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
           description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '403':
           description: Membership, tenant status or permission denies access
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: Duplicate branch code or idempotency conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference

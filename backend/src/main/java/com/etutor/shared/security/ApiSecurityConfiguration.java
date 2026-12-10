@@ -1,6 +1,8 @@
 package com.etutor.shared.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.stream.Stream;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,8 +26,13 @@ public class ApiSecurityConfiguration {
         JwtDecoder decoder = decoders.getIfAvailable();
         boolean capacityEnabled = decoder != null && environment.matchesProfiles("runtime-db");
         var capacityPatch = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PATCH, CAPACITY_PATH);
+        var paths = PathPatternRequestMatcher.withDefaults();
+        RequestMatcher[] onboarding = Stream.of(
+            "/v1/platform/tenants", "/v1/institution/admin-invitations", "/v1/institution/branches",
+            "/v1/academic/academic-years", "/v1/academic/programs", "/v1/academic/learning-groups")
+            .map(path -> paths.matcher(HttpMethod.POST, path)).toArray(RequestMatcher[]::new);
         if (capacityEnabled) {
-            http.csrf(csrf -> csrf.ignoringRequestMatchers(capacityPatch));
+            http.csrf(csrf -> csrf.ignoringRequestMatchers(capacityPatch).ignoringRequestMatchers(onboarding));
         }
         http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> {
@@ -37,6 +44,7 @@ public class ApiSecurityConfiguration {
                 if (capacityEnabled) {
                     auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH).authenticated();
                     auth.requestMatchers(capacityPatch).authenticated();
+                    auth.requestMatchers(onboarding).authenticated();
                 }
                 auth.anyRequest().denyAll();
             });
