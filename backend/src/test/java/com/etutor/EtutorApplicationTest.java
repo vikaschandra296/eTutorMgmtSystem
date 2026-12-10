@@ -20,4 +20,9 @@ class EtutorApplicationTest {
     @Test void otherPathsAreDenied() throws Exception {
         mvc.perform(get("/actuator/env")).andExpect(status().isForbidden());
     }
+    @org.junit.jupiter.api.Test
+    void documentationDeniedByDefault() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/v3/api-docs"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+    }
 }
