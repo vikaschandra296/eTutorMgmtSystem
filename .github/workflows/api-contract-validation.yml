@@ -1,7 +1,7 @@
 name: API contract validation
 on:
   push:
-    branches: [feature/05-api-contracts]
+    branches: [feature/05-api-contracts, integration/product-foundation]
     paths: ['docs/05-api-contracts/**', '.github/workflows/api-contract-validation.yml']
   pull_request:
     paths: ['docs/05-api-contracts/**', '.github/workflows/api-contract-validation.yml']
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install pinned OpenAPI validator
         run: python -m pip install 'openapi-spec-validator==0.7.2'
       - name: Validate all specifications
