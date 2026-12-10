@@ -227,7 +227,24 @@ class FinancialWorkloadTest {
     private void timedBenefit(Statement q,String tenant,String stage,String sql) throws SQLException {
         long start=System.nanoTime();
         System.out.printf("BENEFIT_START: tenant=%s stage=%s%n",tenant,stage);
+        // CI-only diagnostic: execute the original DML exactly once, with all triggers active.
+        boolean diagnose=EXTENDED && (stage.contains("finance.scholarship_disbursement")
+            || stage.contains("finance.scholarship_fee_credit"));
+        if(diagnose) {
+            q.execute("SET LOCAL auto_explain.log_min_duration = 0");
+            q.clearWarnings();
+        }
         int rows=q.executeUpdate(sql);
+        if(diagnose) {
+            boolean planFound=false;
+            for(SQLWarning warning=q.getWarnings();warning!=null;warning=warning.getNextWarning()) {
+                String message=warning.getMessage();
+                System.out.printf("BENEFIT_PLAN: tenant=%s stage=%s %s%n",tenant,stage,message);
+                if(message.contains("Trigger") && message.contains("calls=")) planFound=true;
+            }
+            q.execute("SET LOCAL auto_explain.log_min_duration = -1");
+            assertTrue(planFound,"Missing trigger timing diagnostic for "+stage);
+        }
         System.out.printf(Locale.ROOT,"BENEFIT_TABLE: tenant=%s stage=%s rows=%d seconds=%.3f%n",tenant,stage,rows,(System.nanoTime()-start)/1e9);
     }
 
@@ -237,6 +254,17 @@ class FinancialWorkloadTest {
         separate.forEach(t->tenants.add(t.tenant()));
         try(var c=connect();var q=c.createStatement()) {
             c.setAutoCommit(false);
+            if(EXTENDED) {
+                q.execute("LOAD 'auto_explain'");
+                q.execute("SET auto_explain.log_level = 'notice'");
+                q.execute("SET auto_explain.log_analyze = on");
+                q.execute("SET auto_explain.log_buffers = on");
+                q.execute("SET auto_explain.log_triggers = on");
+                q.execute("SET auto_explain.log_timing = on");
+                q.execute("SET auto_explain.log_nested_statements = off");
+                q.execute("SET auto_explain.log_min_duration = -1");
+                q.execute("SET client_min_messages = notice");
+            }
             for(String tenant:tenants) {
                 q.execute("SELECT set_config('app.tenant_id','"+tenant+"',true)");
                 String t="'"+tenant+"'";
