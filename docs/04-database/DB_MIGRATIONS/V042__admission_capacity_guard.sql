@@ -106,3 +106,24 @@ BEGIN
 END $$;
 CREATE TRIGGER enrollment_reservation_guard BEFORE INSERT OR UPDATE ON student.enrollment
  FOR EACH ROW EXECUTE FUNCTION admission.require_committed_enrollment();
+
+-- Validate the final transaction state, not just the intermediate UPDATE.
+-- This permits a hold to become COMMITTED before its enrollment is inserted,
+-- but rejects a transaction that tries to commit without the matching enrollment.
+CREATE FUNCTION admission.require_committed_enrollment_link() RETURNS trigger
+ LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+ IF NEW.status='COMMITTED' AND NOT EXISTS (
+  SELECT 1 FROM student.enrollment e
+  WHERE e.tenant_id=NEW.tenant_id AND e.application_id=NEW.application_id
+    AND e.group_id=NEW.group_id AND e.status='ACTIVE'
+ ) THEN
+  RAISE EXCEPTION 'Committed reservation requires active application enrollment'
+   USING ERRCODE='23514';
+ END IF;
+ RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER commit_linkage_guard
+ AFTER INSERT OR UPDATE ON admission.seat_reservation
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ EXECUTE FUNCTION admission.require_committed_enrollment_link();
