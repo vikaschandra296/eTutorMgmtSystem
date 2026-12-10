@@ -1,0 +1,43 @@
+name: Admission capacity validation
+on:
+  push:
+    branches: [feature/04-admission-capacity]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capacity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [16, 18]
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_USER: migration_admin
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: etutor_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U migration_admin -d etutor_test" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGUSER: migration_admin
+      PGPASSWORD: ci_only_password
+      PGDATABASE: etutor_test
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply 42 migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(docs/04-database/DB_MIGRATIONS/V*.sql)
+          test "${#files[@]}" -eq 42
+          for file in "${files[@]}"; do
+            psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$file"
+          done
+      - name: Capacity smoke test
+        run: psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/ADMISSION_CAPACITY_SMOKE.sql
