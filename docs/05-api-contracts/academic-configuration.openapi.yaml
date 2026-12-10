@@ -294,7 +294,7 @@
     "/v1/academic/learning-groups/{groupId}/capacity": {
       "patch": {
         "operationId": "updateLearningGroupCapacity",
-        "description": "Draft: requires capacity update permission and branch access. Atomically compare expectedCapacity with current capacity and enforce active enrollment plus unexpired held reservations. Same key and payload replay original result; changed payload conflicts. Scope by tenant, actor and operation. Requires accepted database capacity guard before activation. Expected capacity is a value comparison, not a version token; ABA changes are not detected.",
+        "description": "Draft: requires capacity update permission and branch access. Within an authorized tenant transaction, compare expectedCapacity and expectedRevision against the current group and capacity-guard revision under an appropriate lock, then atomically update capacity without permitting occupancy violations. Guard revision increases on occupancy and capacity changes; absent guard row denotes revision 0. Replays of the same idempotency key and payload return the original result; changed payload conflicts. Scope by tenant, actor and operation. Requires accepted V042 capacity guard and provider concurrency tests before activation.",
         "parameters": [
           {
             "name": "groupId",
@@ -318,7 +318,8 @@
                 "additionalProperties": false,
                 "required": [
                   "capacity",
-                  "expectedCapacity"
+                  "expectedCapacity",
+                  "expectedRevision"
                 ],
                 "properties": {
                   "capacity": {
@@ -330,6 +331,12 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 2147483647
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "Expected capacity-guard revision; 0 when the group has no guard row. A stale revision yields 409, preventing ABA updates."
                   }
                 }
               }
@@ -345,7 +352,8 @@
                   "type": "object",
                   "required": [
                     "id",
-                    "capacity"
+                    "capacity",
+                    "revision"
                   ],
                   "properties": {
                     "id": {
@@ -355,6 +363,12 @@
                     "capacity": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 0,
+                      "description": "Committed capacity-guard revision after this operation."
                     }
                   }
                 }
@@ -402,7 +416,7 @@
             }
           },
           "409": {
-            "description": "Capacity below occupancy, expected capacity mismatch or idempotency conflict",
+            "description": "Capacity below occupancy, stale expected capacity or guard revision, or idempotency conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
