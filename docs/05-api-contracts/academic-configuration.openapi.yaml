@@ -349,28 +349,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "id",
-                    "capacity",
-                    "revision"
-                  ],
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "capacity": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "revision": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": 0,
-                      "description": "Committed capacity-guard revision after this operation."
-                    }
-                  }
+                  "$ref": "#/components/schemas/GroupCapacity"
                 }
               }
             }
@@ -417,6 +396,84 @@
           },
           "409": {
             "description": "Capacity below occupancy, stale expected capacity or guard revision, or idempotency conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getLearningGroupCapacity",
+        "description": "Read capacity and guard revision from one consistent database snapshot. Require verified active tenant membership, capacity-management permission and branch access. Return 404 for an unavailable group within the authorized scope. Use capacity and revision as the preconditions for a subsequent update. Reading does not create a guard row.",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current capacity and revision",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupCapacity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Group unavailable within authorized scope",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -558,6 +615,30 @@
           }
         },
         "description": "RFC 9457 problem details. Do not expose SQL, stack traces, credentials or unauthorized resource existence."
+      },
+      "GroupCapacity": {
+        "type": "object",
+        "required": [
+          "id",
+          "capacity",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Current capacity-guard revision, or zero before a guard row exists."
+          }
+        }
       }
     },
     "parameters": {

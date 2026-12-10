@@ -41,6 +41,14 @@ request = patch["requestBody"]["content"]["application/json"]["schema"]
 assert {"capacity", "expectedCapacity", "expectedRevision"} <= set(request["required"])
 assert request["properties"]["expectedRevision"]["minimum"] == 0
 result = patch["responses"]["200"]["content"]["application/json"]["schema"]
-assert {"id", "capacity", "revision"} <= set(result["required"])
-assert "revision" in result["properties"]
-print("PASS: four authenticated academic contracts, error semantics, idempotency, and ABA-safe revision precondition")
+assert result == {"$ref": "#/components/schemas/GroupCapacity"}
+read = paths["/v1/academic/learning-groups/{groupId}/capacity"]["get"]
+assert read.get("security", spec["security"]) == [{"bearerAuth": []}]
+assert read["parameters"] == [patch["parameters"][0]]
+assert "requestBody" not in read
+assert read["responses"]["200"]["content"]["application/json"]["schema"] == result
+assert read["responses"]["200"]["headers"]["Cache-Control"]["schema"]["enum"] == ["no-store"]
+assert set(spec["components"]["schemas"]["GroupCapacity"]["required"]) == {"id", "capacity", "revision"}
+for status in ("400", "401", "403", "404"):
+    assert read["responses"][status] == patch["responses"][status]
+print("PASS: academic write contracts and authenticated capacity read with shared revision semantics")
