@@ -4,7 +4,7 @@ on:
   push:
     branches: ['feature/04-database-foundation']
     paths: ['.github/workflows/postgresql-scalability.yml']
-# Benefit custom-plan candidate: retain diagnostic instrumentation, dataset, SQL and timeout.
+# V040 empty-array optimization: automatic planning and retained diagnostics.
 permissions:
   contents: read
 jobs:
@@ -44,8 +44,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 39
-          for version in $(seq -w 1 39); do
+          test "${#files[@]}" -eq 40
+          for version in $(seq -w 1 40); do
             matches=(docs/04-database/DB_MIGRATIONS/V0${version}__*.sql)
             test "${#matches[@]}" -eq 1
           done
@@ -92,7 +92,7 @@ jobs:
             test -f "$file"
             psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
           done
-          echo '39 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
+          echo '40 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify financial allocation index
         shell: bash
         run: |
@@ -108,6 +108,11 @@ jobs:
         run: |
           set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/V039_BEHAVIORAL_TESTS.sql 2>&1 | tee validation-logs/V39.log
+      - name: Verify V040 financial validator
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/V040_BEHAVIORAL_TESTS.sql 2>&1 | tee validation-logs/V40.log
       - name: Verify legacy financial upgrade
         shell: bash
         run: |
@@ -149,7 +154,7 @@ jobs:
           for log in pathlib.Path('validation-logs').glob('*.log'):
               ids.extend(map(int, re.findall(r'(?m)(?:NOTICE:\s+|^)PASS: DB-T(\d+)', log.read_text())))
           counts = collections.Counter(ids)
-          expected = set(range(313, 898))
+          expected = set(range(313, 901))
           missing = sorted(expected - counts.keys())
           extra = sorted(counts.keys() - expected)
           duplicate = sorted(k for k,v in counts.items() if v != 1)
@@ -157,7 +162,7 @@ jobs:
               raise SystemExit(f'Regression inventory mismatch: missing={missing}, extra={extra}, duplicate={duplicate}')
           print(f'Verified {len(counts)} distinct regression IDs')
           PY
-          echo '585 automated cases (DB-T313–897); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
+          echo '588 automated cases (DB-T313–900); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
       - name: Financial guard performance baseline
         shell: bash
         run: |
