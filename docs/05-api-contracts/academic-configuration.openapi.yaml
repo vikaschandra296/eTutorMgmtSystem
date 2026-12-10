@@ -185,6 +185,94 @@
           }
         }
       }
+    },
+    "/v1/academic/learning-groups/{groupId}/capacity": {
+      "patch": {
+        "operationId": "updateLearningGroupCapacity",
+        "description": "Draft: requires capacity update permission and branch access. Atomically compare expectedCapacity with current capacity and enforce active enrollment plus unexpired held reservations. Same key and payload replay original result; changed payload conflicts. Scope by tenant, actor and operation. Requires accepted database capacity guard before activation. Expected capacity is a value comparison, not a version token; ABA changes are not detected.",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "capacity",
+                  "expectedCapacity"
+                ],
+                "properties": {
+                  "capacity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "expectedCapacity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or replayed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "capacity"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "capacity": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Group unavailable within authorized scope"
+          },
+          "409": {
+            "description": "Capacity below occupancy, expected capacity mismatch or idempotency conflict"
+          }
+        }
+      }
     }
   },
   "components": {
