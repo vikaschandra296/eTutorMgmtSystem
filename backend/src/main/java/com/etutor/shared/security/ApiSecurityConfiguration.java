@@ -1,5 +1,6 @@
 package com.etutor.shared.security;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -7,12 +8,19 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration(proxyBeanMethods = false)
 public class ApiSecurityConfiguration {
+    public static final String CAPACITY_PATH = "/v1/academic/learning-groups/{groupId}/capacity";
+
     @Bean
-    SecurityFilterChain security(HttpSecurity http, ObjectProvider<JwtDecoder> decoders, org.springframework.core.env.Environment environment) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, ObjectProvider<JwtDecoder> decoders, org.springframework.core.env.Environment environment, ObjectMapper json) throws Exception {
+        JwtDecoder decoder = decoders.getIfAvailable();
         http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> {
                 auth.requestMatchers(HttpMethod.GET, "/actuator/health").permitAll();
@@ -20,11 +28,22 @@ public class ApiSecurityConfiguration {
                     auth.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
                         "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                 }
+                if (decoder != null && environment.matchesProfiles("runtime-db")) {
+                    auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH).authenticated();
+                }
                 auth.anyRequest().denyAll();
             });
-        JwtDecoder decoder = decoders.getIfAvailable();
         if (decoder != null) {
-            http.oauth2ResourceServer(resource -> resource.jwt(jwt -> jwt.decoder(decoder)));
+            var bearer = new BearerTokenAuthenticationEntryPoint();
+            http.oauth2ResourceServer(resource -> resource
+                .authenticationEntryPoint((request, response, failure) -> {
+                    bearer.commence(request, response, failure);
+                    response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+                    json.writeValue(response.getOutputStream(),
+                        ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(response.getStatus()),
+                            "Bearer authentication failed."));
+                })
+                .jwt(jwt -> jwt.decoder(decoder)));
         }
         return http.build();
     }

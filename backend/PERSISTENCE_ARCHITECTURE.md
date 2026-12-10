@@ -11,3 +11,9 @@ The default application profile remains datasource-free. The explicit `runtime-d
 `TenantTransactionRunner` begins the shared Spring transaction, binds `app.tenant_id` with a transaction-local parameterized `set_config`, and rejects nested tenant transactions. Only an identity/membership authorization service may supply its verified context to business operations. Tests on PostgreSQL 16 and 18 cover actual Spring profile startup, independent restricted-role login, JPA-to-JDBC visibility, tenant isolation, connection reuse and rollback. The `runtime-db` profile is a development integration target, **not an accepted production activation**. There is still no authorized business command service or production permission matrix, and enabling the profile must not be mistaken for go-live approval.
 
 External calls must not hold database locks; use transactional outbox and idempotent consumers.
+
+### Learning group capacity reads
+
+The capacity endpoint requires the `runtime-db` profile and a configured JWT decoder. The identity provider must issue a signed `tenant_id` UUID claim for the selected tenant. The database checks active membership by issuer and subject, the `academic.capacity.manage` permission, and an explicit grant for the group's branch. Capacity and revision come from the same statement snapshot.
+
+For this endpoint, grant the runtime login `USAGE` on `iam` and `academic`, and `SELECT` on `iam.membership`, `iam.membership_role`, `iam.role_permission`, `iam.branch_grant`, `academic.learning_group`, and `academic.capacity_guard`. Provision local role assignments and branch grants as part of tenant onboarding.
