@@ -1,0 +1,205 @@
+name: Admission capacity full regression
+on:
+  push:
+    branches: ['feature/04-admission-capacity']
+    paths: ['docs/04-database/**', '.github/workflows/admission-capacity-full-regression.yml']
+  pull_request:
+    paths: ['docs/04-database/**', '.github/workflows/admission-capacity-full-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: migration_admin
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: etutor_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U migration_admin -d etutor_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: migration_admin
+      PGPASSWORD: ci_only_password
+      PGDATABASE: etutor_test
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply migrations in order
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(docs/04-database/DB_MIGRATIONS/V*.sql)
+          test "${#files[@]}" -eq 42
+          for version in $(seq -w 1 42); do
+            matches=(docs/04-database/DB_MIGRATIONS/V0${version}__*.sql)
+            test "${#matches[@]}" -eq 1
+          done
+          for file in "${files[@]}"; do
+            if [[ "$file" == */V032__* ]]; then
+              psql -X -v ON_ERROR_STOP=1 --single-transaction -f docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
+              mkdir -p validation-logs
+              psql -X -v ON_ERROR_STOP=1 -c "UPDATE finance.allocation SET amount=1001 WHERE tenant_id='00000000-0000-4000-8000-000000000032'"
+              if psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose --single-transaction -f "$file" > validation-logs/legacy-rejection-detail.txt 2>&1; then
+                echo 'Invalid legacy migration unexpectedly succeeded'; exit 1
+              fi
+              grep -q '23514: Payment allocation or refund exceeds eligible balance' validation-logs/legacy-rejection-detail.txt
+              echo 'PASS: DB-T830 invalid legacy balance rejected' | tee validation-logs/legacy-rejection.log
+              psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/LEGACY_FINANCE_ROLLBACK_TESTS.sql 2>&1 | tee -a validation-logs/legacy-rejection.log
+              psql -X -v ON_ERROR_STOP=1 -c "UPDATE finance.allocation SET amount=800 WHERE tenant_id='00000000-0000-4000-8000-000000000032'"
+            fi
+            echo "Applying $file"
+            psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$file"
+          done
+      - name: Verify tenant tables have forced RLS
+        run: |
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+              WHERE n.nspname IN ('platform','institution','iam','integration','academic','admission','student','hr','finance','attendance','examination')
+              AND c.relkind='r' AND NOT (n.nspname='platform' AND c.relname='tenant')
+              AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
+            ) THEN RAISE EXCEPTION 'Missing forced RLS'; END IF;
+          END $$;
+          SELECT schemaname, count(*) FROM pg_tables
+          WHERE schemaname IN ('platform','institution','iam','integration','academic','admission','student','hr','finance','attendance','examination')
+          GROUP BY schemaname ORDER BY schemaname;
+          SQL
+      - name: Execute committed behavioral suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p validation-logs
+          shopt -s nullglob
+          for version in $(seq 18 35); do
+            printf -v file 'docs/04-database/validation/V%03d_BEHAVIORAL_TESTS.sql' "$version"
+            test -f "$file"
+            psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
+          done
+          echo '42 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify financial allocation index
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/V037_BEHAVIORAL_TESTS.sql 2>&1 | tee validation-logs/V37.log
+      - name: Targeted financial validator equivalence
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/V038_BEHAVIORAL_TESTS.sql 2>&1 | tee validation-logs/V38.log
+      - name: Verify scholarship credit demand index
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/V039_BEHAVIORAL_TESTS.sql 2>&1 | tee validation-logs/V39.log
+      - name: Verify retained financial validator and SaaS foundation
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/V040_BEHAVIORAL_TESTS.sql 2>&1 | tee validation-logs/V40.log
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/SAAS_FOUNDATION_TESTS.sql 2>&1 | tee validation-logs/saas-foundation.log
+      - name: Verify legacy financial upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/LEGACY_FINANCE_UPGRADE_TESTS.sql 2>&1 | tee validation-logs/legacy-finance.log
+      - name: Reconstructed foundation regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/FOUNDATION_RECONSTRUCTED_TESTS.sql 2>&1 | tee validation-logs/foundation-reconstructed.log
+      - name: Restricted role tenant isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/RLS_RESTRICTED_ROLE_TESTS.sql 2>&1 | tee validation-logs/rls-restricted.log
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: docs/04-database/validation/concurrency-java/pom.xml
+      - name: Multi-session concurrency probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mvn -B -ntp -f docs/04-database/validation/concurrency-java/pom.xml test | tee validation-logs/concurrency.log
+      - name: Atomic idempotency transaction regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/IDEMPOTENCY_ATOMIC_TESTS.sql 2>&1 | tee validation-logs/idempotency-atomic.log
+      - name: Verify exact regression inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re, collections
+          ids = []
+          for log in pathlib.Path('validation-logs').glob('*.log'):
+              ids.extend(map(int, re.findall(r'(?m)(?:NOTICE:\s+|^)PASS: DB-T(\d+)', log.read_text())))
+          counts = collections.Counter(ids)
+          expected = set(range(313, 912))
+          missing = sorted(expected - counts.keys())
+          extra = sorted(counts.keys() - expected)
+          duplicate = sorted(k for k,v in counts.items() if v != 1)
+          if missing or extra or duplicate:
+              raise SystemExit(f'Regression inventory mismatch: missing={missing}, extra={extra}, duplicate={duplicate}')
+          print(f'Verified {len(counts)} distinct regression IDs')
+          PY
+          echo '599 automated cases (DB-T313–911); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
+      - name: V042 admission conversion regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/ADMISSION_CAPACITY_SMOKE.sql 2>&1 | tee validation-logs/admission-capacity.log
+          grep -q 'PASS: orphan committed reservation rejected and rolled back' validation-logs/admission-capacity.log
+          grep -q 'PASS: committed reservation converts to application enrollment' validation-logs/admission-capacity.log
+      - name: Restricted runtime role and RLS capacity guard
+        run: psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/ADMISSION_CAPACITY_RESTRICTED_ROLE.sql
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned admission race dependency
+        run: python -m pip install 'psycopg[binary]==3.2.9'
+      - name: V042 concurrent final-seat validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python docs/04-database/validation/admission_capacity_race.py 2>&1 | tee validation-logs/admission-capacity-races.log
+          test "$(grep -c '^PASS:' validation-logs/admission-capacity-races.log)" -eq 3
+      - name: Financial guard performance baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/FINANCIAL_BENCHMARK.sql 2>&1 | tee validation-logs/financial-benchmark.log
+          test "$(grep -c 'NOTICE:  BENCH:' validation-logs/financial-benchmark.log)" -eq 3
+          test "$(grep -c 'NOTICE:  COMPARE: phase=baseline allocations=1001 refunds=1000' validation-logs/financial-benchmark.log)" -eq 1
+          test "$(grep -c 'NOTICE:  COMPARE: phase=candidate allocations=1001 refunds=1000' validation-logs/financial-benchmark.log)" -eq 1
+          for phase in allocation_only refund_only baseline_repeat; do
+            test "$(grep -c "NOTICE:  COMPARE: phase=$phase allocations=1001 refunds=1000" validation-logs/financial-benchmark.log)" -eq 1
+          done
+          test "$(grep -c 'NOTICE:  COMPARE:' validation-logs/financial-benchmark.log)" -eq 5
+      - name: Upload validation logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: admission-full-postgresql-${{ matrix.postgres }}-validation
+          path: validation-logs/
+          if-no-files-found: warn
