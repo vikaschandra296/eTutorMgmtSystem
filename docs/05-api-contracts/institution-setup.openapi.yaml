@@ -31,12 +31,12 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 40
-                  pattern: '\\S'
+                  pattern: '\S'
                 name:
                   type: string
                   minLength: 1
                   maxLength: 200
-                  pattern: '\\S'
+                  pattern: '\S'
       responses:
         '201':
           description: Branch created or original creation result replayed
