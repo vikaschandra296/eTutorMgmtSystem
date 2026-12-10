@@ -87,6 +87,7 @@ class ConcurrencyTest {
     @Test void overlappingHostelAllocation() throws Exception {
         UUID t=UUID.randomUUID(), b=UUID.randomUUID(), y=UUID.randomUUID(), p=UUID.randomUUID(), g=UUID.randomUUID(), s=UUID.randomUUID(), n=UUID.randomUUID(), h=UUID.randomUUID(), rm=UUID.randomUUID(), bd=UUID.randomUUID();
         try(var c=connect(); var q=c.createStatement()) {
+            setTenant(c,t);
             q.execute("INSERT INTO platform.tenant(id,slug,display_name,status) VALUES('"+t+"','race-"+t+"','Race fixture','ACTIVE')");
             q.execute("INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES('"+t+"','"+b+"','MAIN','Main','ACTIVE')");
             q.execute("INSERT INTO academic.academic_year(tenant_id,id,code,starts_on,ends_on,status) VALUES('"+t+"','"+y+"','2027','2027-04-01','2028-03-31','ACTIVE')");
