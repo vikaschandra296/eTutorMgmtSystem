@@ -17,3 +17,9 @@ External calls must not hold database locks; use transactional outbox and idempo
 The capacity endpoint requires the `runtime-db` profile and a configured JWT decoder. The identity provider must issue a signed `tenant_id` UUID claim for the selected tenant. The database checks active membership by issuer and subject, the `academic.capacity.manage` permission, and an explicit grant for the group's branch. Capacity and revision come from the same statement snapshot.
 
 For this endpoint, grant the runtime login `USAGE` on `iam` and `academic`, and `SELECT` on `iam.membership`, `iam.membership_role`, `iam.role_permission`, `iam.branch_grant`, `academic.learning_group`, and `academic.capacity_guard`. Provision local role assignments and branch grants as part of tenant onboarding.
+
+### Learning group capacity updates
+
+Apply V043 before enabling the capacity PATCH endpoint. The write uses the same signed tenant claim, active membership, permission and branch grant as the read. The runtime login also needs `UPDATE (capacity)` on `academic.learning_group`, `USAGE` on `integration`, and `SELECT` on `integration.idempotency_request`. Grant `INSERT` only on its `tenant_id`, `actor_id`, `operation`, `idempotency_key` and `request_hash` columns, and `UPDATE` only on its `status`, `response_status`, `completed_at`, `resource_id` and `response_body` columns.
+
+Clients send a unique `Idempotency-Key` with the desired capacity and the expected capacity and revision. Authorization is checked on every attempt, including replays. The write and its replay response commit together. A repeated key with the same request returns the original result, including its original revision. A stale precondition, unsafe reduction, or different request reusing a committed key returns HTTP 409.
