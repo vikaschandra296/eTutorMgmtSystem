@@ -1,0 +1,63 @@
+openapi: 3.1.0
+info:
+  title: eTutor Platform Onboarding (draft)
+  version: 0.1.0
+  description: Preliminary contract; not an implemented or approved API.
+paths:
+  /v1/platform/tenants:
+    post:
+      operationId: requestTenantProvisioning
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [slug, displayName]
+              properties:
+                slug:
+                  type: string
+                  pattern: '^[a-z0-9][a-z0-9-]{1,62}$'
+                displayName:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+      responses:
+        '202':
+          description: Provisioning accepted; not yet activated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenantId, status]
+                properties:
+                  tenantId:
+                    type: string
+                    format: uuid
+                  status:
+                    const: PROVISIONING
+        '400':
+          description: Invalid request
+        '401':
+          description: Authentication required
+        '403':
+          description: Platform provisioning permission required
+        '409':
+          description: Slug or idempotency conflict
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
