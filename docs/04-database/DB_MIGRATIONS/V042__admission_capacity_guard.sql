@@ -1,0 +1,61 @@
+-- Candidate migration: immediate occupancy invariant; conversion must release/commit hold first.
+CREATE ROLE etutor_capacity_guard_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT;
+CREATE TABLE academic.capacity_guard (
+ tenant_id uuid NOT NULL, group_id uuid NOT NULL, revision bigint NOT NULL DEFAULT 0,
+ PRIMARY KEY(tenant_id,group_id),
+ FOREIGN KEY(tenant_id,group_id) REFERENCES academic.learning_group(tenant_id,id) ON DELETE CASCADE
+);
+ALTER TABLE academic.capacity_guard ENABLE ROW LEVEL SECURITY;
+ALTER TABLE academic.capacity_guard FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_scope ON academic.capacity_guard USING (tenant_id=nullif(current_setting('app.tenant_id',true),'')::uuid) WITH CHECK (tenant_id=nullif(current_setting('app.tenant_id',true),'')::uuid);
+GRANT USAGE,CREATE ON SCHEMA academic TO etutor_capacity_guard_owner;
+GRANT USAGE ON SCHEMA admission,student TO etutor_capacity_guard_owner;
+GRANT SELECT ON academic.learning_group,admission.seat_reservation,student.enrollment TO etutor_capacity_guard_owner;
+GRANT SELECT,INSERT,UPDATE ON academic.capacity_guard TO etutor_capacity_guard_owner;
+CREATE FUNCTION academic.assert_group_capacity(t uuid,g uuid) RETURNS void
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE lim integer; occupied bigint;
+BEGIN
+ IF t IS DISTINCT FROM nullif(current_setting('app.tenant_id',true),'')::uuid THEN
+  RAISE EXCEPTION 'Capacity tenant context mismatch' USING ERRCODE='42501';
+ END IF;
+ INSERT INTO academic.capacity_guard(tenant_id,group_id,revision) VALUES(t,g,1)
+ ON CONFLICT(tenant_id,group_id) DO UPDATE SET revision=academic.capacity_guard.revision+1;
+ SELECT capacity INTO STRICT lim FROM academic.learning_group WHERE tenant_id=t AND id=g;
+ SELECT (SELECT count(*) FROM student.enrollment WHERE tenant_id=t AND group_id=g AND status='ACTIVE')
+      + (SELECT count(*) FROM admission.seat_reservation WHERE tenant_id=t AND group_id=g AND status='HELD' AND expires_at>transaction_timestamp()) INTO occupied;
+ IF occupied>lim THEN RAISE EXCEPTION 'Learning group capacity exceeded' USING ERRCODE='23514'; END IF;
+END $$;
+CREATE FUNCTION academic.check_capacity_mutation() RETURNS trigger
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE g uuid;
+BEGIN
+ IF TG_OP='UPDATE' AND NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
+  RAISE EXCEPTION 'Cannot change capacity tenant' USING ERRCODE='23514';
+ END IF;
+ IF TG_TABLE_SCHEMA='academic' THEN
+  PERFORM academic.assert_group_capacity(NEW.tenant_id,NEW.id);
+ ELSIF TG_OP='UPDATE' THEN
+  FOR g IN SELECT DISTINCT x FROM unnest(ARRAY[OLD.group_id,NEW.group_id]) AS u(x) ORDER BY x LOOP
+   PERFORM academic.assert_group_capacity(NEW.tenant_id,g);
+  END LOOP;
+ ELSE
+  PERFORM academic.assert_group_capacity(NEW.tenant_id,NEW.group_id);
+ END IF;
+ RETURN NEW;
+END $$;
+-- Reject pre-existing overbooking before enabling enforcement.
+DO $$
+BEGIN
+ IF EXISTS(SELECT 1 FROM academic.learning_group g WHERE g.capacity <
+ (SELECT count(*) FROM student.enrollment e WHERE e.tenant_id=g.tenant_id AND e.group_id=g.id AND e.status='ACTIVE')+
+ (SELECT count(*) FROM admission.seat_reservation r WHERE r.tenant_id=g.tenant_id AND r.group_id=g.id AND r.status='HELD' AND r.expires_at>transaction_timestamp()))
+ THEN RAISE EXCEPTION 'Existing group over capacity' USING ERRCODE='23514'; END IF;
+END $$;
+CREATE TRIGGER capacity_enrollment AFTER INSERT OR UPDATE ON student.enrollment FOR EACH ROW EXECUTE FUNCTION academic.check_capacity_mutation();
+CREATE TRIGGER capacity_reservation AFTER INSERT OR UPDATE ON admission.seat_reservation FOR EACH ROW EXECUTE FUNCTION academic.check_capacity_mutation();
+CREATE TRIGGER capacity_reduction AFTER UPDATE OF capacity ON academic.learning_group FOR EACH ROW EXECUTE FUNCTION academic.check_capacity_mutation();
+ALTER FUNCTION academic.assert_group_capacity(uuid,uuid) OWNER TO etutor_capacity_guard_owner;
+ALTER FUNCTION academic.check_capacity_mutation() OWNER TO etutor_capacity_guard_owner;
+REVOKE CREATE ON SCHEMA academic FROM etutor_capacity_guard_owner;
+REVOKE ALL ON FUNCTION academic.assert_group_capacity(uuid,uuid),academic.check_capacity_mutation() FROM PUBLIC;
