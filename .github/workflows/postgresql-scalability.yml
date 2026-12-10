@@ -4,7 +4,7 @@ on:
   push:
     branches: ['feature/04-database-foundation']
     paths: ['.github/workflows/postgresql-scalability.yml']
-# V040 repeatability check: unchanged SQL, automatic planning, dataset and diagnostics.
+# V041 restored baseline: validate correctness and cross-version scalability.
 permissions:
   contents: read
 jobs:
@@ -44,8 +44,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 40
-          for version in $(seq -w 1 40); do
+          test "${#files[@]}" -eq 41
+          for version in $(seq -w 1 41); do
             matches=(docs/04-database/DB_MIGRATIONS/V0${version}__*.sql)
             test "${#matches[@]}" -eq 1
           done
@@ -92,7 +92,7 @@ jobs:
             test -f "$file"
             psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
           done
-          echo '40 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
+          echo '41 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify financial allocation index
         shell: bash
         run: |
@@ -108,7 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/V039_BEHAVIORAL_TESTS.sql 2>&1 | tee validation-logs/V39.log
-      - name: Verify V040 financial validator
+      - name: Verify retained financial validator contract
         shell: bash
         run: |
           set -euo pipefail
