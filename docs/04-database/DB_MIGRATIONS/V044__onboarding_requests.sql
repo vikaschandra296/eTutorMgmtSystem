@@ -33,6 +33,15 @@ CREATE TABLE platform.provisioning_request (
 );
 
 CREATE ROLE etutor_onboarding_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT;
+ALTER TABLE platform.provisioning_actor ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.provisioning_actor FORCE ROW LEVEL SECURITY;
+CREATE POLICY provisioning_actor_read ON platform.provisioning_actor
+    FOR SELECT TO etutor_onboarding_owner USING (true);
+ALTER TABLE platform.provisioning_request ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.provisioning_request FORCE ROW LEVEL SECURITY;
+CREATE POLICY provisioning_request_owner ON platform.provisioning_request
+    TO etutor_onboarding_owner USING (true) WITH CHECK (true);
+
 GRANT USAGE, CREATE ON SCHEMA platform TO etutor_onboarding_owner;
 GRANT SELECT (id, status), INSERT (id, slug, display_name, status)
     ON platform.tenant TO etutor_onboarding_owner;
