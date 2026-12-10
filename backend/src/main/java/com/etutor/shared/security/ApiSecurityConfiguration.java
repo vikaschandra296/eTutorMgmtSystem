@@ -9,7 +9,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.web.SecurityFilterChain;
@@ -40,7 +40,7 @@ public class ApiSecurityConfiguration {
                     bearer.commence(request, response, failure);
                     response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
                     json.writeValue(response.getOutputStream(),
-                        ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, "Verified identity required."));
+                        ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(response.getStatus()),\n                            "Bearer authentication failed."));
                 })
                 .jwt(jwt -> jwt.decoder(decoder)));
         }
