@@ -6,7 +6,10 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.persistence.EntityManagerFactory;
 import java.sql.SQLException;
-import java.util.Locale;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+import org.postgresql.Driver;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -30,15 +33,7 @@ public class RuntimeDatabaseConfiguration {
                 password.isBlank() || maximumPoolSize < 1 || maximumPoolSize > 32) {
             throw new IllegalArgumentException("Unsafe runtime datasource configuration");
         }
-        var lowerUrl = url.toLowerCase(Locale.ROOT);
-        boolean local = lowerUrl.startsWith("jdbc:postgresql://localhost:") ||
-            lowerUrl.startsWith("jdbc:postgresql://127.0.0.1:");
-        if (!local && !lowerUrl.contains("sslmode=verify-full")) {
-            throw new IllegalArgumentException("Remote database connections require verified TLS");
-        }
-        if (lowerUrl.contains("password=") || lowerUrl.contains("user=")) {
-            throw new IllegalArgumentException("Database credentials must not be embedded in JDBC URL");
-        }
+        validateJdbcUrl(url);
         var config = new HikariConfig();
         config.setJdbcUrl(url);
         config.setUsername(username);
@@ -58,6 +53,36 @@ public class RuntimeDatabaseConfiguration {
         }
         return pool;
     }
+
+    static void validateJdbcUrl(String url) {
+        if (!url.startsWith("jdbc:postgresql://")) {
+            throw new IllegalArgumentException("Expected a PostgreSQL network URL");
+        }
+        int query = url.indexOf('?');
+        if (query >= 0) {
+            var seen = new HashSet<String>();
+            for (String parameter : url.substring(query + 1).split("&", -1)) {
+                String key = parameter.split("=", 2)[0];
+                if (!ALLOWED_PARAMETERS.contains(key) || !seen.add(key)) {
+                    throw new IllegalArgumentException("Unsupported or duplicate runtime JDBC parameter");
+                }
+            }
+        }
+        var properties = Driver.parseURL(url, null);
+        if (properties == null) {
+            throw new IllegalArgumentException("Invalid PostgreSQL URL");
+        }
+        boolean local = Arrays.stream(properties.getProperty("PGHOST").split(",", -1))
+            .allMatch(host -> host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1")
+                || host.equals("[::1]"));
+        if (!local && !"verify-full".equals(properties.getProperty("sslmode"))) {
+            throw new IllegalArgumentException("Remote database connections require verified TLS");
+        }
+    }
+
+    private static final Set<String> ALLOWED_PARAMETERS = Set.of(
+        "sslmode", "sslrootcert", "sslcert", "sslkey", "ApplicationName", "connectTimeout",
+        "socketTimeout", "tcpKeepAlive", "targetServerType", "loadBalanceHosts");
 
     @Bean
     BranchRepository branchRepository(EntityManagerFactory factory) {

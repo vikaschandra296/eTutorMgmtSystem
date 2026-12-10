@@ -19,14 +19,12 @@ public final class RuntimeRoleSafety {
                    has_database_privilege(current_user, current_database(), 'CREATE'),
                    EXISTS (
                      SELECT 1 FROM pg_namespace n
-                     WHERE n.nspname IN ('platform','institution','iam','academic',
-                       'admission','student','finance','hr','integration')
+                     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
                        AND has_schema_privilege(current_user, n.oid, 'CREATE')
                    ),
                    EXISTS (
                      SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                     WHERE n.nspname IN ('platform','institution','iam','academic',
-                       'admission','student','finance','hr','integration')
+                     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
                        AND c.relkind IN ('r','p')
                        AND pg_has_role(r.oid, c.relowner, 'MEMBER')
                    )

@@ -52,6 +52,13 @@ final class TenantJpaJdbcTransactionProbe {
                 insert.setString(3, "JPA transaction probe B");
                 insert.executeUpdate();
             }
+            try (var sql = admin.createStatement();
+                 var restricted = DriverManager.getConnection(url, ROLE, runtimePassword)) {
+                sql.execute("GRANT CREATE ON SCHEMA health TO " + ROLE);
+                assertThrows(IllegalStateException.class, () -> RuntimeRoleSafety.requireRestricted(restricted));
+                sql.execute("REVOKE CREATE ON SCHEMA health FROM " + ROLE);
+                assertDoesNotThrow(() -> RuntimeRoleSafety.requireRestricted(restricted));
+            }
             assertThrows(IllegalStateException.class, () -> RuntimeRoleSafety.requireRestricted(admin));
         }
 
