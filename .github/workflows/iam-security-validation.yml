@@ -2,9 +2,9 @@ name: IAM security validation
 on:
   push:
     branches: [feature/04-security-hardening]
-    paths: ['docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/IAM_PRIVILEGE_PROBE.sql', '.github/workflows/iam-security-validation.yml']
+    paths: ['docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/IAM_PRIVILEGE_PROBE.sql', 'docs/04-database/validation/TENANT_CONTEXT_REUSE.sql', '.github/workflows/iam-security-validation.yml']
   pull_request:
-    paths: ['docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/IAM_PRIVILEGE_PROBE.sql', '.github/workflows/iam-security-validation.yml']
+    paths: ['docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/IAM_PRIVILEGE_PROBE.sql', 'docs/04-database/validation/TENANT_CONTEXT_REUSE.sql', '.github/workflows/iam-security-validation.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,3 +52,5 @@ jobs:
           grep -F 'PASS: IAM probe missing context' iam-probe.log
           grep -F 'PASS: IAM probe tenant A and denied writes' iam-probe.log
           grep -F 'PASS: IAM probe tenant B' iam-probe.log
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/TENANT_CONTEXT_REUSE.sql | tee context-probe.log
+          grep -F 'PASS: reused session context cleared after commit and rollback' context-probe.log
