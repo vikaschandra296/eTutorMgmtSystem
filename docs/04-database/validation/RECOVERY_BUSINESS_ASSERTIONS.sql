@@ -1,5 +1,4 @@
--- Executed on source before stop (both transactions) and target after PITR
--- using psql variable expected_after (1 on source, 0 on recovered target).
+-- Executed on recovered target after PITR; verifies exact financial WAL boundary.
 \set ON_ERROR_STOP on
 BEGIN;
 SELECT set_config('app.tenant_id','00000000-0000-4000-8000-000000000032',true);
