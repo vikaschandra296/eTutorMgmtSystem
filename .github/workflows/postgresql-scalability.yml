@@ -4,7 +4,7 @@ on:
   push:
     branches: ['feature/04-database-foundation']
     paths: ['.github/workflows/postgresql-scalability.yml']
-# V040 empty-array optimization: automatic planning and retained diagnostics.
+# V040 repeatability check: unchanged SQL, automatic planning, dataset and diagnostics.
 permissions:
   contents: read
 jobs:
