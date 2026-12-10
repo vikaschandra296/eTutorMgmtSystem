@@ -51,6 +51,7 @@ BEGIN
  VALUES(t,s3,'S3','Synthetic');
  INSERT INTO admission.application(tenant_id,id,branch_id,group_id,application_no,applicant_name,status)
  VALUES(t,a2,b,g,'APP2','Synthetic','APPROVED');
+ UPDATE academic.learning_group SET capacity=3 WHERE tenant_id=t AND id=g;
  INSERT INTO admission.seat_reservation(tenant_id,application_id,group_id,status,expires_at)
  VALUES(t,a2,g,'HELD',clock_timestamp()+interval '1 hour');
  BEGIN
