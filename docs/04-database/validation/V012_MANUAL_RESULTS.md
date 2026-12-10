@@ -1,0 +1,2 @@
+# V012 manual validation
+Operator-reported DB-T145–DB-T168: 24/24 passed, rollback, 187 ms. Structural inventory: 13 schemas, 76 tables, 75 forced RLS, 9 transport tables all forced RLS, 3 transport exclusion constraints. Cumulative 168 passing tests, 8178 ms reported duration, not benchmark. Concurrent tests, capacity, licence expiry, boarding eligibility and immutable trip records remain pending.

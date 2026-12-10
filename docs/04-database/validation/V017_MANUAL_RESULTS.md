@@ -1,0 +1,2 @@
+# V017 manual validation
+Operator-reported DB-T279–DB-T312: 34/34 passed, rollback, 115 ms. Three critical indexes verified; two PTA memberships and original event and achievement preserved. Inventory: 18 schemas, 119 tables, 118 forced RLS, nine engagement tables and policies. Cumulative 312 tests, 8977 ms reported duration (not benchmark). Capacity, eligibility, lifecycle, authorization and PostgreSQL 16 validation pending.

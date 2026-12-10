@@ -1,0 +1,106 @@
+name: PostgreSQL logical recovery
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/04-database-foundation']
+    paths:
+      - '.github/workflows/postgresql-recovery.yml'
+      - 'docs/04-database/DB_MIGRATIONS/**'
+      - 'docs/04-database/validation/RECOVERY_*.sql'
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: migration_admin
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: etutor_test
+        options: >-
+          --health-cmd "pg_isready -U migration_admin -d etutor_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v5
+      - name: Backup and restore synthetic database
+        shell: bash
+        env:
+          SOURCE: ${{ job.services.postgres.id }}
+          VERSION: ${{ matrix.postgres }}
+        run: |
+          set -euo pipefail
+          mkdir -p recovery-logs
+          target="etutor-recovery-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$target" >/dev/null 2>&1 || true; rm -f backup.dump globals.sql' EXIT
+          sql() { docker exec -i "$1" psql -X -U migration_admin -d etutor_test -v ON_ERROR_STOP=1; }
+          shopt -s nullglob
+          files=(docs/04-database/DB_MIGRATIONS/V*.sql)
+          test "${#files[@]}" -eq 41
+          for file in "${files[@]}"; do
+            if [[ "$file" == */V032__* ]]; then
+              sql "$SOURCE" < docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
+            fi
+            docker exec -i "$SOURCE" psql -X -U migration_admin -d etutor_test -v ON_ERROR_STOP=1 --single-transaction < "$file"
+          done
+          sql "$SOURCE" < docs/04-database/validation/RECOVERY_SECOND_TENANT.sql
+          sql "$SOURCE" < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
+          start=$SECONDS
+          docker exec "$SOURCE" pg_dump -U migration_admin -Fc etutor_test > backup.dump
+          docker exec "$SOURCE" pg_dumpall -U migration_admin --roles-only --no-role-passwords > globals.sql
+          # Bootstrap administrator already exists in the clean cluster.
+          sed -i '/^CREATE ROLE migration_admin;$/d' globals.sql
+          test -s backup.dump
+          echo "BACKUP_SECONDS=$((SECONDS-start))" | tee recovery-logs/timing.txt
+          sha256sum backup.dump | tee recovery-logs/checksum.txt
+          start=$SECONDS
+          docker run -d --name "$target" -e POSTGRES_USER=migration_admin -e POSTGRES_PASSWORD=ci_only_password -e POSTGRES_DB=etutor_test "postgres:$VERSION"
+          for i in $(seq 1 60); do
+            if docker exec "$target" pg_isready -h localhost -U migration_admin -d etutor_test; then break; fi
+            sleep 2
+          done
+          docker exec "$target" pg_isready -h localhost -U migration_admin -d etutor_test
+          sql "$target" < globals.sql
+          docker exec -i "$target" pg_restore -U migration_admin -d etutor_test --exit-on-error --single-transaction < backup.dump
+          echo "RESTORE_SECONDS=$((SECONDS-start))" | tee -a recovery-logs/timing.txt
+          # Compare all application table rows, including empty tables, with deterministic row ordering.
+          for side in source target; do
+            if [[ "$side" == source ]]; then cid="$SOURCE"; else cid="$target"; fi
+            sql "$cid" <<'SQL' > "recovery-logs/$side-data.txt"
+          \pset tuples_only on
+          \pset format unaligned
+          SELECT format('SELECT %L, count(*), md5(coalesce(string_agg(md5(to_jsonb(t)::text), '''' ORDER BY md5(to_jsonb(t)::text)), '''')) FROM %I.%I t;', schemaname||'.'||tablename,schemaname,tablename)
+          FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') ORDER BY schemaname,tablename
+          \gexec
+          SQL
+            docker exec "$cid" pg_dump -U migration_admin --schema-only etutor_test | sed -E '/^\\(un)?restrict /d' > "recovery-logs/$side-schema.txt"
+          done
+          diff -u recovery-logs/source-data.txt recovery-logs/target-data.txt
+          # Normalize only the three observed, exactly matching associative AND expressions.
+          python3 - <<'PY'
+          from pathlib import Path
+          for side in ('source', 'target'):
+              p = Path(f'recovery-logs/{side}-schema.txt')
+              text = p.read_text()
+              for name, col in [('consumer_inbox_consumer_name_check','consumer_name'), ('idempotency_request_idempotency_key_check','idempotency_key'), ('idempotency_request_operation_check','operation')]:
+                  old = f'    CONSTRAINT {name} CHECK ((((length({col}) >= 1) AND (length({col}) <= 128)) AND ({col} = btrim({col})))),'
+                  new = f'    CONSTRAINT {name} CHECK (((length({col}) >= 1) AND (length({col}) <= 128) AND ({col} = btrim({col})))),'
+                  if text.count(old) + text.count(new) != 1:
+                      raise SystemExit(f'Unexpected constraint definition: {side}: {name}')
+                  text = text.replace(old, new)
+              Path(f'recovery-logs/{side}-schema-normalized.txt').write_text(text)
+          PY
+          diff -u recovery-logs/source-schema-normalized.txt recovery-logs/target-schema-normalized.txt
+          sql "$target" < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
+          echo 'PASS: independent cluster logical recovery, data, schema and tenant assertions' | tee recovery-logs/result.txt
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: recovery-postgresql-${{ matrix.postgres }}
+          path: recovery-logs/

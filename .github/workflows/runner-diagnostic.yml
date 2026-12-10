@@ -1,0 +1,18 @@
+name: Runner diagnostic
+on:
+  push:
+    branches: ['feature/04-database-foundation']
+    paths: ['.github/workflows/runner-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runner-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify runner startup
+        run: |
+          echo 'Runner started successfully'
+          uname -a
+          echo 'Runner smoke test passed' >> "$GITHUB_STEP_SUMMARY"
