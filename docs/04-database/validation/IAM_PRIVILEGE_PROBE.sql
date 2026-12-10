@@ -21,10 +21,20 @@ END $$;
 SELECT set_config('app.tenant_id','a1000000-0000-0000-0000-000000000001',true);
 DO $$ BEGIN
  IF (SELECT count(*) FROM iam.membership) <> 1 OR EXISTS(SELECT 1 FROM iam.membership WHERE subject <> 'a') THEN RAISE EXCEPTION 'tenant A isolation failed'; END IF;
- IF has_table_privilege(current_user,'iam.membership','UPDATE') OR has_table_privilege(current_user,'platform.tenant','SELECT') OR has_table_privilege(current_user,'finance.payment','SELECT') THEN RAISE EXCEPTION 'unexpected privilege'; END IF;
+ IF has_table_privilege(current_user,'iam.membership','UPDATE') OR has_schema_privilege(current_user,'platform','USAGE') OR has_schema_privilege(current_user,'finance','USAGE') THEN RAISE EXCEPTION 'unexpected privilege'; END IF;
  BEGIN
  UPDATE iam.membership SET status='REVOKED';
  RAISE EXCEPTION 'unexpected write success';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ BEGIN
+ PERFORM 1 FROM platform.tenant;
+ RAISE EXCEPTION 'unexpected registry read success';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ BEGIN
+ PERFORM 1 FROM finance.payment;
+ RAISE EXCEPTION 'unexpected financial read success';
  EXCEPTION WHEN insufficient_privilege THEN NULL;
  END;
  RAISE NOTICE 'PASS: IAM probe tenant A and denied writes';
