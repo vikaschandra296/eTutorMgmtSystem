@@ -4,6 +4,7 @@ DO $$
 DECLARE t uuid:=current_setting('app.tenant_id')::uuid;
  b uuid:=gen_random_uuid(); y uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); g uuid:=gen_random_uuid();
  s1 uuid:=gen_random_uuid(); s2 uuid:=gen_random_uuid();
+ a uuid:=gen_random_uuid();
 BEGIN
  INSERT INTO platform.tenant(id,slug,display_name,status) VALUES(t,'capacity-smoke','Synthetic','ACTIVE');
  INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES(t,b,'MAIN','Main','ACTIVE');
@@ -30,5 +31,19 @@ BEGIN
  IF (SELECT capacity FROM academic.learning_group WHERE tenant_id=t AND id=g)<>2 THEN RAISE EXCEPTION 'Capacity rollback failed'; END IF;
  RAISE NOTICE 'PASS: capacity reduction rejected and rolled back';
  RAISE NOTICE 'PASS: capacity smoke direct enrollment and rollback';
+ INSERT INTO admission.application(tenant_id,id,branch_id,group_id,application_no,applicant_name,status)
+ VALUES(t,a,b,g,'APP1','Synthetic','APPROVED');
+ INSERT INTO admission.seat_reservation(tenant_id,application_id,group_id,status,expires_at)
+ VALUES(t,a,g,'HELD',clock_timestamp()-interval '1 hour');
+ BEGIN
+  UPDATE admission.seat_reservation SET status='COMMITTED' WHERE tenant_id=t AND application_id=a;
+  RAISE EXCEPTION 'Expired reservation conversion succeeded';
+ EXCEPTION WHEN check_violation THEN
+  IF SQLERRM <> 'Reservation is not eligible for conversion' THEN RAISE; END IF;
+ END;
+ IF (SELECT status FROM admission.seat_reservation WHERE tenant_id=t AND application_id=a)<>'HELD' THEN
+  RAISE EXCEPTION 'Expired reservation rollback failed';
+ END IF;
+ RAISE NOTICE 'PASS: expired reservation conversion rejected and rolled back';
 END $$;
 ROLLBACK;
