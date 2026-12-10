@@ -171,6 +171,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/ADMISSION_CAPACITY_SMOKE.sql 2>&1 | tee validation-logs/admission-capacity.log
           grep -q 'PASS: orphan committed reservation rejected and rolled back' validation-logs/admission-capacity.log
           grep -q 'PASS: committed reservation converts to application enrollment' validation-logs/admission-capacity.log
+      - name: Restricted runtime role and RLS capacity guard
+        run: psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/ADMISSION_CAPACITY_RESTRICTED_ROLE.sql
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
