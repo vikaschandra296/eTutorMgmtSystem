@@ -86,3 +86,23 @@ BEGIN
 END $$;
 CREATE TRIGGER reservation_commit_guard BEFORE INSERT OR UPDATE ON admission.seat_reservation
  FOR EACH ROW EXECUTE FUNCTION admission.check_reservation_commit();
+
+-- Enrollment linked to an application must atomically consume that application's
+-- valid hold. Direct (unlinked) enrollments remain subject to capacity enforcement.
+CREATE FUNCTION admission.require_committed_enrollment() RETURNS trigger
+ LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE reservation_status text;
+BEGIN
+ IF NEW.status='ACTIVE' AND NEW.application_id IS NOT NULL THEN
+  SELECT r.status INTO reservation_status
+    FROM admission.seat_reservation r
+   WHERE r.tenant_id=NEW.tenant_id AND r.application_id=NEW.application_id
+     AND r.group_id=NEW.group_id FOR UPDATE;
+  IF reservation_status IS DISTINCT FROM 'COMMITTED' THEN
+   RAISE EXCEPTION 'Application enrollment requires committed reservation' USING ERRCODE='23514';
+  END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER enrollment_reservation_guard BEFORE INSERT OR UPDATE ON student.enrollment
+ FOR EACH ROW EXECUTE FUNCTION admission.require_committed_enrollment();
