@@ -2,7 +2,7 @@ name: PostgreSQL PITR rehearsal
 on:
   push:
     branches: [feature/04-disaster-recovery]
-    paths: ['.github/workflows/postgresql-pitr.yml']
+    paths: ['.github/workflows/postgresql-pitr.yml', 'docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/RECOVERY_*.sql', 'docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,6 +15,7 @@ jobs:
       matrix:
         pg: [16, 18]
     steps:
+      - uses: actions/checkout@v5
       - name: Physical recovery rehearsal
         shell: bash
         env:
@@ -33,6 +34,17 @@ jobs:
           docker exec pitr-source chown postgres:postgres /archive /backup
           docker exec pitr-source chmod 0700 /backup
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE TABLE recovery_marker(id integer PRIMARY KEY);'
+          shopt -s nullglob
+          files=(docs/04-database/DB_MIGRATIONS/V*.sql)
+          test "${#files[@]}" -eq 41
+          for file in "${files[@]}"; do
+            if [[ "$file" == */V032__* ]]; then
+              docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
+            fi
+            docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < "$file"
+          done
+          docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < docs/04-database/validation/RECOVERY_SECOND_TENANT.sql
+          docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
           docker exec -u postgres pitr-source pg_basebackup -D /backup -X stream -c fast
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'INSERT INTO recovery_marker VALUES (1);'
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c "SELECT pg_create_restore_point('before_second_marker');"
@@ -54,4 +66,6 @@ jobs:
           done
           test "$(docker exec pitr-target psql -U postgres -Atc 'SELECT NOT pg_is_in_recovery();')" = t
           test "$(docker exec pitr-target psql -U postgres -Atc 'SELECT array_agg(id ORDER BY id) FROM recovery_marker;')" = '{1}'
+          docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
+          echo "PASS: 41 migrations and two-tenant financial and isolation assertions after PITR"
           echo "PASS: physical recovery to named restore point; elapsed_seconds=$((SECONDS-start))"
