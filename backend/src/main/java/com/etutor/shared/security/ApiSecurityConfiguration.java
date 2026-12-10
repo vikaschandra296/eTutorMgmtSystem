@@ -28,7 +28,8 @@ public class ApiSecurityConfiguration {
         var capacityPatch = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PATCH, CAPACITY_PATH);
         var paths = PathPatternRequestMatcher.withDefaults();
         RequestMatcher[] onboarding = Stream.of(
-            "/v1/platform/tenants", "/v1/institution/admin-invitations", "/v1/institution/branches",
+            "/v1/platform/tenants", "/v1/platform/tenants/{tenantId}/activation",
+            "/v1/institution/admin-invitations", "/v1/institution/branches",
             "/v1/academic/academic-years", "/v1/academic/programs", "/v1/academic/learning-groups")
             .map(path -> paths.matcher(HttpMethod.POST, path)).toArray(RequestMatcher[]::new);
         if (capacityEnabled) {

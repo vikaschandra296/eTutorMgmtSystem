@@ -73,6 +73,67 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/platform/tenants/{tenantId}/activation:
+    post:
+      operationId: activateTenant
+      description: Requires an enabled platform actor with explicit activation permission. Transitions a provisioning tenant to active once. Repeating activation returns the current active version. Suspended tenants cannot be reactivated by this operation.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Tenant is active
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenantId, status, version]
+                properties:
+                  tenantId:
+                    type: string
+                    format: uuid
+                  status:
+                    const: ACTIVE
+                  version:
+                    type: integer
+                    format: int64
+                    minimum: 0
+        '400':
+          description: Invalid tenant identifier
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Platform activation permission required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Tenant unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Tenant is ineligible for activation
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearerAuth:
