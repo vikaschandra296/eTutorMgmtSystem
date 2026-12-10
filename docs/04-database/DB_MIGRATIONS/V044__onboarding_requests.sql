@@ -27,7 +27,7 @@ CREATE TABLE platform.provisioning_request (
     subject text NOT NULL,
     idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 128),
     request_hash bytea NOT NULL CHECK (octet_length(request_hash) = 32),
-    tenant_id uuid UNIQUE REFERENCES platform.tenant(id),
+    provisioned_tenant_id uuid UNIQUE REFERENCES platform.tenant(id),
     PRIMARY KEY (issuer, subject, idempotency_key),
     FOREIGN KEY (issuer, subject) REFERENCES platform.provisioning_actor(issuer, subject)
 );
@@ -46,7 +46,7 @@ GRANT USAGE, CREATE ON SCHEMA platform TO etutor_onboarding_owner;
 GRANT SELECT (id, status), INSERT (id, slug, display_name, status)
     ON platform.tenant TO etutor_onboarding_owner;
 GRANT SELECT ON platform.provisioning_actor TO etutor_onboarding_owner;
-GRANT SELECT, INSERT, UPDATE (tenant_id) ON platform.provisioning_request TO etutor_onboarding_owner;
+GRANT SELECT, INSERT, UPDATE (provisioned_tenant_id) ON platform.provisioning_request TO etutor_onboarding_owner;
 
 CREATE FUNCTION platform.active_runtime_tenant() RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
@@ -76,7 +76,7 @@ BEGIN
     VALUES (actor_issuer, actor_subject, request_key, payload_hash)
     ON CONFLICT (issuer, subject, idempotency_key) DO NOTHING;
     IF NOT FOUND THEN
-        SELECT tenant_id, request_hash INTO STRICT result_id, saved_hash
+        SELECT provisioned_tenant_id, request_hash INTO STRICT result_id, saved_hash
         FROM platform.provisioning_request
         WHERE issuer = actor_issuer AND subject = actor_subject AND idempotency_key = request_key;
         IF saved_hash <> payload_hash OR result_id IS NULL THEN
@@ -88,7 +88,7 @@ BEGIN
     result_id := gen_random_uuid();
     INSERT INTO platform.tenant (id, slug, display_name, status)
     VALUES (result_id, requested_slug, requested_name, 'PROVISIONING');
-    UPDATE platform.provisioning_request SET tenant_id = result_id
+    UPDATE platform.provisioning_request SET provisioned_tenant_id = result_id
     WHERE issuer = actor_issuer AND subject = actor_subject AND idempotency_key = request_key;
     RETURN result_id;
 END;
