@@ -1,0 +1,39 @@
+name: Flyway migration validation
+on:
+  push:
+    branches: [feature/06-backend-foundation]
+    paths: ['backend/**', 'docs/04-database/DB_MIGRATIONS/**', '.github/workflows/flyway-validation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: migration_admin
+          POSTGRES_PASSWORD: ci_only_migration_password
+          POSTGRES_DB: etutor_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Execute canonical migrations with Flyway
+        env:
+          ETUTOR_MIGRATION_TEST_URL: jdbc:postgresql://localhost:5432/etutor_test
+          ETUTOR_MIGRATION_TEST_USER: migration_admin
+          ETUTOR_MIGRATION_TEST_PASSWORD: ci_only_migration_password
+          ETUTOR_MIGRATION_TEST_LOCATION: ${{ github.workspace }}/docs/04-database/DB_MIGRATIONS
+        run: mvn -B -ntp -f backend/pom.xml -Dtest=FlywayMigrationIT -Dsurefire.failIfNoSpecifiedTests=true test
