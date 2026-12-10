@@ -1,0 +1,24 @@
+BEGIN;
+SELECT set_config('app.tenant_id','a4200000-0000-4000-8000-000000000001',true);
+DO $$
+DECLARE t uuid:=current_setting('app.tenant_id')::uuid;
+ b uuid:=gen_random_uuid(); y uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); g uuid:=gen_random_uuid();
+ s1 uuid:=gen_random_uuid(); s2 uuid:=gen_random_uuid();
+BEGIN
+ INSERT INTO platform.tenant(id,slug,display_name,status) VALUES(t,'capacity-smoke','Synthetic','ACTIVE');
+ INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES(t,b,'MAIN','Main','ACTIVE');
+ INSERT INTO academic.academic_year(tenant_id,id,code,starts_on,ends_on,status) VALUES(t,y,'Y1','2027-01-01','2027-12-31','ACTIVE');
+ INSERT INTO academic.program(tenant_id,id,code,name,kind) VALUES(t,p,'P1','Program','SCHOOL');
+ INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity) VALUES(t,g,b,y,p,'G1',1);
+ INSERT INTO student.person(tenant_id,id,student_no,legal_name) VALUES(t,s1,'S1','Synthetic'),(t,s2,'S2','Synthetic');
+ INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,starts_on,status) VALUES(t,gen_random_uuid(),s1,g,'2027-01-01','ACTIVE');
+ BEGIN
+  INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,starts_on,status) VALUES(t,gen_random_uuid(),s2,g,'2027-01-01','ACTIVE');
+  RAISE EXCEPTION 'Overbooking unexpectedly succeeded';
+ EXCEPTION WHEN check_violation THEN
+  IF SQLERRM <> 'Learning group capacity exceeded' THEN RAISE; END IF;
+ END;
+ IF (SELECT count(*) FROM student.enrollment WHERE tenant_id=t AND group_id=g)<>1 THEN RAISE EXCEPTION 'Invalid final occupancy'; END IF;
+ RAISE NOTICE 'PASS: capacity smoke direct enrollment and rollback';
+END $$;
+ROLLBACK;
