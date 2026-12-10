@@ -1,6 +1,7 @@
 package com.etutor;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
@@ -11,6 +12,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfEnvironmentVariable(named = "ETUTOR_MIGRATION_TEST_URL", matches = ".+")
 class FlywayMigrationIT {
+    private static final int EXPECTED_MIGRATIONS = 42;
+    private static final MigrationVersion EXPECTED_VERSION = MigrationVersion.fromVersion("42");
+
     @Test
     void migratesCanonicalBaselineAndValidatesRepeat(@TempDir Path copy) throws Exception {
         var flyway = Flyway.configure()
@@ -23,9 +27,9 @@ class FlywayMigrationIT {
             .outOfOrder(false)
             .validateOnMigrate(true)
             .load();
-        assertEquals(41, flyway.migrate().migrationsExecuted);
+        assertEquals(EXPECTED_MIGRATIONS, flyway.migrate().migrationsExecuted);
         flyway.validate();
-        assertEquals(41, flyway.info().applied().length);
+        verifyBaseline(flyway);
         assertEquals(0, flyway.migrate().migrationsExecuted);
 
         // Modify only a disposable copy, never the canonical migration source.
@@ -48,12 +52,18 @@ class FlywayMigrationIT {
         assertTrue(failure.getMessage().contains("checksum mismatch"));
         assertThrows(FlywayValidateException.class, modified::migrate);
         flyway.validate();
-        assertEquals(41, flyway.info().applied().length);
+        verifyBaseline(flyway);
         verifyHibernateMapping();
         TenantJpaJdbcTransactionProbe.run(
             System.getenv("ETUTOR_MIGRATION_TEST_URL"),
             System.getenv("ETUTOR_MIGRATION_TEST_USER"),
             System.getenv("ETUTOR_MIGRATION_TEST_PASSWORD"));
+    }
+
+    private void verifyBaseline(Flyway flyway) {
+        var migrations = flyway.info();
+        assertEquals(EXPECTED_MIGRATIONS, migrations.applied().length);
+        assertEquals(EXPECTED_VERSION, migrations.current().getVersion());
     }
 
     private void verifyRestrictedRuntime(org.hibernate.SessionFactory factory) {

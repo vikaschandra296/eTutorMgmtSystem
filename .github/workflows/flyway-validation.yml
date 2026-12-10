@@ -1,7 +1,10 @@
 name: Flyway migration validation
 on:
   push:
-    branches: [feature/06-backend-foundation]
+    branches: [feature/06-backend-foundation, integration/product-foundation]
+    paths: ['backend/**', 'docs/04-database/DB_MIGRATIONS/**', '.github/workflows/flyway-validation.yml']
+  pull_request:
+    branches: [integration/product-foundation]
     paths: ['backend/**', 'docs/04-database/DB_MIGRATIONS/**', '.github/workflows/flyway-validation.yml']
   workflow_dispatch:
 permissions:
@@ -30,6 +33,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          cache-dependency-path: backend/pom.xml
       - name: Execute canonical migrations with Flyway
         env:
           ETUTOR_MIGRATION_TEST_URL: jdbc:postgresql://localhost:5432/etutor_test

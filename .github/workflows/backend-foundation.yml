@@ -1,7 +1,10 @@
 name: Backend foundation
 on:
   push:
-    branches: [feature/06-backend-foundation]
+    branches: [feature/06-backend-foundation, integration/product-foundation]
+    paths: ['backend/**', '.github/workflows/backend-foundation.yml']
+  pull_request:
+    branches: [integration/product-foundation]
     paths: ['backend/**', '.github/workflows/backend-foundation.yml']
   workflow_dispatch:
 permissions:

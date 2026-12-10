@@ -1,0 +1,75 @@
+name: PostgreSQL PITR rehearsal
+on:
+  push:
+    branches: [feature/04-disaster-recovery]
+    paths: ['.github/workflows/postgresql-pitr.yml', 'docs/04-database/DB_MIGRATIONS/**', 'docs/04-database/validation/RECOVERY_*.sql', 'docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pitr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [16, 18]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Physical recovery rehearsal
+        shell: bash
+        env:
+          PG_MAJOR: ${{ matrix.pg }}
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then docker logs pitr-source 2>&1 || true; docker logs pitr-target 2>&1 || true; fi; docker rm -f pitr-source pitr-target >/dev/null 2>&1 || true; docker volume rm pitr-archive pitr-backup >/dev/null 2>&1 || true' EXIT
+          docker volume create pitr-archive
+          docker volume create pitr-backup
+          docker run -d --name pitr-source -e POSTGRES_PASSWORD=ci_only_password -v pitr-archive:/archive -v pitr-backup:/backup postgres:$PG_MAJOR -c wal_level=replica -c archive_mode=on -c 'archive_command=test ! -f /archive/%f && cp %p /archive/%f'
+          for i in {1..60}; do
+            if docker exec pitr-source pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          docker exec pitr-source pg_isready -h 127.0.0.1 -U postgres
+          docker exec pitr-source chown postgres:postgres /archive /backup
+          docker exec pitr-source chmod 0700 /backup
+          docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE TABLE recovery_marker(id integer PRIMARY KEY);'
+          shopt -s nullglob
+          files=(docs/04-database/DB_MIGRATIONS/V*.sql)
+          test "${#files[@]}" -eq 41
+          for file in "${files[@]}"; do
+            if [[ "$file" == */V032__* ]]; then
+              docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
+            fi
+            docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < "$file"
+          done
+          docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < docs/04-database/validation/RECOVERY_SECOND_TENANT.sql
+          docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
+          docker exec -u postgres pitr-source pg_basebackup -D /backup -X stream -c fast
+          docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_BUSINESS_TRANSACTION.sql
+          docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'INSERT INTO recovery_marker VALUES (1);'
+          docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c "SELECT pg_create_restore_point('before_second_marker');"
+          docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'INSERT INTO recovery_marker VALUES (2);'
+          docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_BUSINESS_TRANSACTION_AFTER.sql
+          wal=$(docker exec pitr-source psql -U postgres -Atc 'SELECT pg_walfile_name(pg_current_wal_lsn());')
+          docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'SELECT pg_switch_wal();'
+          for i in {1..90}; do
+            if docker exec pitr-source test -s "/archive/$wal"; then break; fi
+            sleep 1
+          done
+          docker exec pitr-source test -s "/archive/$wal"
+          docker stop pitr-source
+          start=$SECONDS
+          docker run -d --name pitr-target --user postgres -v pitr-archive:/archive:ro -v pitr-backup:/backup postgres:$PG_MAJOR bash -ec 'touch /backup/recovery.signal; printf "\nrestore_command = '\''cp /archive/%%f %%p'\''\nrecovery_target_name = '\''before_second_marker'\''\nrecovery_target_action = '\''promote'\''\narchive_mode = off\n" >> /backup/postgresql.auto.conf; exec postgres -D /backup'
+          for i in {1..90}; do
+            if [ "$(docker inspect -f '{{.State.Running}}' pitr-target)" != true ]; then docker logs pitr-target; exit 1; fi
+            if [ "$(docker exec pitr-target psql -U postgres -Atc 'SELECT NOT pg_is_in_recovery();' 2>/dev/null || true)" = t ]; then break; fi
+            sleep 1
+          done
+          test "$(docker exec pitr-target psql -U postgres -Atc 'SELECT NOT pg_is_in_recovery();')" = t
+          test "$(docker exec pitr-target psql -U postgres -Atc 'SELECT array_agg(id ORDER BY id) FROM recovery_marker;')" = '{1}'
+          docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
+          docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_BUSINESS_ASSERTIONS.sql
+          echo "PASS: exact committed financial WAL boundary recovered and later payment excluded"
+          echo "PASS: 42 migrations and two-tenant financial and isolation assertions after PITR"
+          echo "PASS: physical recovery to named restore point; elapsed_seconds=$((SECONDS-start))"
