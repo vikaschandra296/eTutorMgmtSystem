@@ -61,10 +61,23 @@ BEGIN
  EXCEPTION WHEN check_violation THEN
   IF SQLERRM <> 'Application enrollment requires committed reservation' THEN RAISE; END IF;
  END;
+ BEGIN
+  UPDATE admission.seat_reservation SET status='COMMITTED'
+  WHERE tenant_id=t AND application_id=a2;
+  SET CONSTRAINTS admission.commit_linkage_guard IMMEDIATE;
+  RAISE EXCEPTION 'Orphan committed reservation unexpectedly validated';
+ EXCEPTION WHEN check_violation THEN
+  IF SQLERRM <> 'Committed reservation requires active application enrollment' THEN RAISE; END IF;
+ END;
+ IF (SELECT status FROM admission.seat_reservation WHERE tenant_id=t AND application_id=a2)<>'HELD' THEN
+  RAISE EXCEPTION 'Orphan conversion did not roll back';
+ END IF;
+ RAISE NOTICE 'PASS: orphan committed reservation rejected and rolled back';
  UPDATE admission.seat_reservation SET status='COMMITTED'
  WHERE tenant_id=t AND application_id=a2;
  INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,application_id,starts_on,status)
  VALUES(t,gen_random_uuid(),s3,g,a2,'2027-01-01','ACTIVE');
+ SET CONSTRAINTS admission.commit_linkage_guard IMMEDIATE;
  IF (SELECT count(*) FROM student.enrollment WHERE tenant_id=t AND group_id=g AND status='ACTIVE')<>3 THEN
   RAISE EXCEPTION 'Committed seat conversion lost capacity invariant';
  END IF;
