@@ -3,6 +3,11 @@ package com.etutor;
 import com.etutor.institution.domain.Branch;
 import com.etutor.institution.persistence.JpaBranchRepository;
 import com.etutor.shared.persistence.RuntimeRoleSafety;
+import com.etutor.shared.persistence.TenantTransactionRunner;
+import com.etutor.institution.repository.BranchRepository;
+import com.etutor.shared.security.AuthenticatedActor;
+import com.etutor.shared.security.VerifiedTenantContext;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.DriverManager;
@@ -144,6 +149,32 @@ final class TenantJpaJdbcTransactionProbe {
             } finally {
                 factoryBean.destroy();
             }
+        }
+        // Verify actual application wiring, not only a manually constructed JPA manager.
+        try (var context = new SpringApplicationBuilder(EtutorApplication.class)
+                .profiles("runtime-db")
+                .properties("server.port=0",
+                    "ETUTOR_RUNTIME_DB_URL=" + url,
+                    "ETUTOR_RUNTIME_DB_USER=" + ROLE,
+                    "ETUTOR_RUNTIME_DB_PASSWORD=" + runtimePassword,
+                    "ETUTOR_RUNTIME_DB_MAX_POOL=1")
+                .run()) {
+            var runner = context.getBean(TenantTransactionRunner.class);
+            var repository = context.getBean(BranchRepository.class);
+            var tenantA = new VerifiedTenantContext(a, UUID.randomUUID(),
+                new AuthenticatedActor("https://issuer.example.invalid", "jpa-probe"));
+            var tenantB = new VerifiedTenantContext(b, UUID.randomUUID(),
+                new AuthenticatedActor("https://issuer.example.invalid", "jpa-probe"));
+            runner.execute(tenantA, () -> {
+                assertTrue(repository.findById(b, branchId).isEmpty());
+                assertThrows(IllegalStateException.class,
+                    () -> runner.execute(tenantB, () -> "nested"));
+                return null;
+            });
+            runner.execute(tenantB, () -> {
+                assertEquals(b, repository.findById(b, branchId).orElseThrow().tenantId());
+                return null;
+            });
         }
     }
 
