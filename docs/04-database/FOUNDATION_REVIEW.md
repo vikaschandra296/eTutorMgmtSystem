@@ -1,0 +1,5 @@
+# Incremental foundation review
+V002 prevents overlapping entitlement and subscription intervals, including open-ended intervals. Existing overlapping rows must be reconciled before migration; do not silently discard history. btree_gist availability must be verified on target RDS.
+V003 models academic years, school/coaching programs, learning groups and subject mapping. Capacity is a configured limit, not a reservation implementation. Admission must lock the group row and count durable active reservations/enrollments in a single authoritative transaction. Closed-year mutation guards, board hierarchy, syllabus, staffing and timetable remain pending.
+Pilot cross-schema foreign keys deliberately enforce tenant integrity; independent service deployments require replacing them with authoritative contracts and reconciliation.
+Runtime grants, append-only audit enforcement, tenant registry access and outbox relay permissions remain unresolved. No production deployment or SQL execution is claimed. Original Phase 1/2 artifacts still need import and exact requirement mapping.

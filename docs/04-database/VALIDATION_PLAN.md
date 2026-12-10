@@ -1,0 +1,2 @@
+# Database validation plan
+Run Flyway on disposable PostgreSQL 16 with a migration owner and a separate non-owner runtime role. Assert duplicate slug and cross-tenant composite FK failures. Set transaction-local tenant context and verify SELECT/INSERT/UPDATE isolation, missing context and connection reuse. Test entitlement overlapping intervals (currently not fully prevented), audit append-only grants (pending), and outbox claim concurrency. Record actual SQLSTATE and test logs. No database execution has occurred. Do not deploy this draft.

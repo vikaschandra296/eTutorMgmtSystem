@@ -1,0 +1,2 @@
+# V011 manual validation
+Operator-reported PostgreSQL 18.1 results: DB-T123–DB-T144 all passed, rollback successful, 210 ms. Structural inventory: 12 schemas, 67 tables, 66 forced RLS tables; library 9 tables, all forced RLS; four expected indexes observed. Cumulative 144 reported passing tests, 7991 ms (not benchmark). Sequential duplicate loan rejection verified; concurrent tests, runtime RLS behavior, policy enforcement and finance integration pending.
