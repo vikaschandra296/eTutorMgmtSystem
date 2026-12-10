@@ -7,7 +7,7 @@ paths:
   /v1/institution/admin-invitations:
     post:
       operationId: inviteInstitutionAdministrator
-      description: Requires verified active tenant membership and administrator invitation permission. Tenant is derived from authenticated context. Replays of the same idempotency key and payload return the original result; different payloads conflict.
+      description: Requires verified active tenant membership and administrator invitation permission. Tenant is derived from authenticated context. Replays of the same idempotency key and payload return the original result; different payloads conflict. Scope keys by verified tenant, authenticated actor and operation.
       security:
         - bearerAuth: []
       parameters:
@@ -30,6 +30,7 @@ paths:
                 email:
                   type: string
                   format: email
+                  minLength: 1
                   maxLength: 254
       responses:
         '202':
