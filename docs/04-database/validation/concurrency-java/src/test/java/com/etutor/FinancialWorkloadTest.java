@@ -224,6 +224,13 @@ class FinancialWorkloadTest {
 
     }
 
+    private void timedBenefit(Statement q,String tenant,String stage,String sql) throws SQLException {
+        long start=System.nanoTime();
+        System.out.printf("BENEFIT_START: tenant=%s stage=%s%n",tenant,stage);
+        int rows=q.executeUpdate(sql);
+        System.out.printf(Locale.ROOT,"BENEFIT_TABLE: tenant=%s stage=%s rows=%d seconds=%.3f%n",tenant,stage,rows,(System.nanoTime()-start)/1e9);
+    }
+
     private void populateBenefits(List<Target> same,List<Target> separate,int size) throws SQLException {
         Set<String> tenants=new HashSet<>();
         same.forEach(t->tenants.add(t.tenant()));
@@ -235,21 +242,25 @@ class FinancialWorkloadTest {
                 String t="'"+tenant+"'";
                 String maker=UUID.randomUUID().toString(), checker=UUID.randomUUID().toString();
                 String provider=UUID.randomUUID().toString(), scheme=UUID.randomUUID().toString();
-                q.execute("INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES("+t+",'"+maker+"','workload','maker','ACTIVE'),("+t+",'"+checker+"','workload','checker','ACTIVE')");
-                q.execute("INSERT INTO finance.scholarship_provider VALUES("+t+",'"+provider+"','GOV','Government','GOVERNMENT')");
-                q.execute("INSERT INTO finance.scholarship_scheme VALUES("+t+",'"+scheme+"','"+provider+"','MERIT',1,'Merit','{}','ACTIVE')");
-                q.execute("INSERT INTO finance.refund_request(tenant_id,id,payment_id,amount,requested_by,status) SELECT tenant_id,gen_random_uuid(),id,100,'"+maker+"','REQUESTED' FROM finance.payment WHERE tenant_id="+t);
-                q.execute("INSERT INTO finance.scholarship_budget SELECT "+t+",gen_random_uuid(),'"+scheme+"',id,'INR',10000 FROM academic.academic_year WHERE tenant_id="+t);
-                q.execute("INSERT INTO finance.scholarship_application(tenant_id,id,scheme_id,enrollment_id,requested_by,status,reviewed_by) SELECT "+t+",gen_random_uuid(),'"+scheme+"',id,'"+maker+"','APPROVED','"+checker+"' FROM student.enrollment WHERE tenant_id="+t);
-                q.execute("INSERT INTO finance.scholarship_award SELECT "+t+",gen_random_uuid(),a.id,a.scheme_id,a.enrollment_id,b.id,'INR',1000,'ACTIVE' FROM finance.scholarship_application a JOIN student.enrollment e ON e.tenant_id=a.tenant_id AND e.id=a.enrollment_id JOIN academic.learning_group g ON g.tenant_id=e.tenant_id AND g.id=e.group_id JOIN finance.scholarship_budget b ON b.tenant_id=g.tenant_id AND b.year_id=g.year_id WHERE a.tenant_id="+t);
-                q.execute("INSERT INTO finance.scholarship_disbursement(tenant_id,id,award_id,enrollment_id,currency,amount,idempotency_key,method) SELECT "+t+",gen_random_uuid(),id,enrollment_id,'INR',500,id::text,'FEE_CREDIT' FROM finance.scholarship_award WHERE tenant_id="+t);
-                q.execute("UPDATE finance.scholarship_disbursement SET status='SETTLED',settled_at=now() WHERE tenant_id="+t);
-                q.execute("INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) SELECT "+t+",s.id,s.enrollment_id,'INR',a.id,d.id,400 FROM finance.scholarship_disbursement s JOIN finance.fee_account a ON a.tenant_id=s.tenant_id AND a.enrollment_id=s.enrollment_id JOIN finance.demand d ON d.tenant_id=a.tenant_id AND d.account_id=a.id WHERE s.tenant_id="+t);
-                for(String table:List.of("refund_request","scholarship_disbursement","scholarship_fee_credit")) {
+                timedBenefit(q,tenant,"insert_into:iam.membership","INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES("+t+",'"+maker+"','workload','maker','ACTIVE'),("+t+",'"+checker+"','workload','checker','ACTIVE')");
+                timedBenefit(q,tenant,"insert_into:finance.scholarship_provider","INSERT INTO finance.scholarship_provider VALUES("+t+",'"+provider+"','GOV','Government','GOVERNMENT')");
+                timedBenefit(q,tenant,"insert_into:finance.scholarship_scheme","INSERT INTO finance.scholarship_scheme VALUES("+t+",'"+scheme+"','"+provider+"','MERIT',1,'Merit','{}','ACTIVE')");
+                timedBenefit(q,tenant,"insert_into:finance.refund_request","INSERT INTO finance.refund_request(tenant_id,id,payment_id,amount,requested_by,status) SELECT tenant_id,gen_random_uuid(),id,100,'"+maker+"','REQUESTED' FROM finance.payment WHERE tenant_id="+t);
+                timedBenefit(q,tenant,"insert_into:finance.scholarship_budget","INSERT INTO finance.scholarship_budget SELECT "+t+",gen_random_uuid(),'"+scheme+"',id,'INR',10000 FROM academic.academic_year WHERE tenant_id="+t);
+                timedBenefit(q,tenant,"insert_into:finance.scholarship_application","INSERT INTO finance.scholarship_application(tenant_id,id,scheme_id,enrollment_id,requested_by,status,reviewed_by) SELECT "+t+",gen_random_uuid(),'"+scheme+"',id,'"+maker+"','APPROVED','"+checker+"' FROM student.enrollment WHERE tenant_id="+t);
+                timedBenefit(q,tenant,"insert_into:finance.scholarship_award","INSERT INTO finance.scholarship_award SELECT "+t+",gen_random_uuid(),a.id,a.scheme_id,a.enrollment_id,b.id,'INR',1000,'ACTIVE' FROM finance.scholarship_application a JOIN student.enrollment e ON e.tenant_id=a.tenant_id AND e.id=a.enrollment_id JOIN academic.learning_group g ON g.tenant_id=e.tenant_id AND g.id=e.group_id JOIN finance.scholarship_budget b ON b.tenant_id=g.tenant_id AND b.year_id=g.year_id WHERE a.tenant_id="+t);
+                timedBenefit(q,tenant,"insert_into:finance.scholarship_disbursement","INSERT INTO finance.scholarship_disbursement(tenant_id,id,award_id,enrollment_id,currency,amount,idempotency_key,method) SELECT "+t+",gen_random_uuid(),id,enrollment_id,'INR',500,id::text,'FEE_CREDIT' FROM finance.scholarship_award WHERE tenant_id="+t);
+                timedBenefit(q,tenant,"update:finance.scholarship_disbursement","UPDATE finance.scholarship_disbursement SET status='SETTLED',settled_at=now() WHERE tenant_id="+t);
+                timedBenefit(q,tenant,"insert_into:finance.scholarship_fee_credit","INSERT INTO finance.scholarship_fee_credit(tenant_id,disbursement_id,enrollment_id,currency,account_id,demand_id,amount) SELECT "+t+",s.id,s.enrollment_id,'INR',a.id,d.id,400 FROM finance.scholarship_disbursement s JOIN finance.fee_account a ON a.tenant_id=s.tenant_id AND a.enrollment_id=s.enrollment_id JOIN finance.demand d ON d.tenant_id=a.tenant_id AND d.account_id=a.id WHERE s.tenant_id="+t);
+                for(String table:List.of("fee_account","demand","payment","allocation","refund_request","scholarship_disbursement","scholarship_fee_credit")) {
                     try(var rs=q.executeQuery("SELECT count(*) FROM finance."+table+" WHERE tenant_id="+t)) { assertTrue(rs.next()); assertEquals(size,rs.getInt(1)); }
                 }
+                long validationStart=System.nanoTime();
                 q.execute("SELECT finance.validate_financial_totals("+t+"::uuid)");
+                System.out.printf(Locale.ROOT,"BENEFIT_VALIDATION: tenant=%s seconds=%.3f%n",tenant,(System.nanoTime()-validationStart)/1e9);
+                long commitStart=System.nanoTime();
                 c.commit();
+                System.out.printf(Locale.ROOT,"BENEFIT_COMMIT: tenant=%s seconds=%.3f%n",tenant,(System.nanoTime()-commitStart)/1e9);
                 System.out.printf("BENEFIT_PROGRESS: tenant=%s accounts=%d%n",tenant,size);
             }
             for(String table:List.of("refund_request","scholarship_disbursement","scholarship_fee_credit")) q.execute("ANALYZE finance."+table);
