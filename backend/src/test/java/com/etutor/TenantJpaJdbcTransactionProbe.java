@@ -2,11 +2,10 @@ package com.etutor;
 
 import com.etutor.institution.domain.Branch;
 import com.etutor.institution.persistence.JpaBranchRepository;
-import com.etutor.shared.security.AuthenticatedActor;
+import com.etutor.shared.persistence.RuntimeRoleSafety;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.DriverManager;
-import java.sql.Connection;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -48,6 +47,7 @@ final class TenantJpaJdbcTransactionProbe {
                 insert.setString(3, "JPA transaction probe B");
                 insert.executeUpdate();
             }
+            assertThrows(IllegalStateException.class, () -> RuntimeRoleSafety.requireRestricted(admin));
         }
 
         var config = new HikariConfig();
@@ -60,6 +60,10 @@ final class TenantJpaJdbcTransactionProbe {
         config.setAutoCommit(false);
         config.setPoolName("tenant-jpa-jdbc-acceptance");
         try (var pool = new HikariDataSource(config)) {
+            try (var restricted = pool.getConnection()) {
+                assertDoesNotThrow(() -> RuntimeRoleSafety.requireRestricted(restricted));
+                restricted.rollback();
+            }
             var factoryBean = new LocalContainerEntityManagerFactoryBean();
             factoryBean.setDataSource(pool);
             factoryBean.setPackagesToScan("com.etutor.institution.persistence");
