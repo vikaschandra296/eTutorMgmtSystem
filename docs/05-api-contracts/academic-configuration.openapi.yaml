@@ -294,7 +294,7 @@
     "/v1/academic/learning-groups/{groupId}/capacity": {
       "patch": {
         "operationId": "updateLearningGroupCapacity",
-        "description": "Draft: requires capacity update permission and branch access. Within an authorized tenant transaction, compare expectedCapacity and expectedRevision against the current group and capacity-guard revision under an appropriate lock, then atomically update capacity without permitting occupancy violations. Guard revision increases on occupancy and capacity changes; absent guard row denotes revision 0. Replays of the same idempotency key and payload return the original result; changed payload conflicts. Scope by tenant, actor and operation. Requires accepted V042 capacity guard and provider concurrency tests before activation.",
+        "description": "Requires a signed tenant claim, active membership, the academic.capacity.manage permission, and an explicit branch grant. Compare expectedCapacity and expectedRevision in the same transaction as the update. V042 enforces occupancy and advances the guard revision on guarded writes. An absent guard row has revision 0. V043 stores the original successful response atomically with the update. Scope the idempotency key by tenant, membership, and operation. Recheck authorization before replaying. The same key and request return the original capacity and revision even after later changes. A changed request using the same key returns 409.",
         "parameters": [
           {
             "name": "groupId",
@@ -352,6 +352,17 @@
                   "$ref": "#/components/schemas/GroupCapacity"
                 }
               }
+            },
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
             }
           },
           "400": {
@@ -395,7 +406,7 @@
             }
           },
           "409": {
-            "description": "Capacity below occupancy, stale expected capacity or guard revision, or idempotency conflict",
+            "description": "Capacity below occupancy, stale capacity or revision, concurrent update contention, or idempotency key conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -408,7 +419,7 @@
       },
       "get": {
         "operationId": "getLearningGroupCapacity",
-        "description": "Read capacity and guard revision from one consistent database snapshot. Require verified active tenant membership, capacity-management permission and branch access. Return 404 for an unavailable group within the authorized scope. Use capacity and revision as the preconditions for a subsequent update. Reading does not create a guard row.",
+        "description": "Read capacity and guard revision from one consistent database snapshot. Require verified active tenant membership, the academic.capacity.manage permission and branch access. Return 404 for an unavailable group within the authorized scope. Use capacity and revision as the preconditions for a subsequent update. Reading does not create a guard row.",
         "parameters": [
           {
             "name": "groupId",

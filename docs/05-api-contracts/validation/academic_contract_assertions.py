@@ -47,7 +47,9 @@ assert read.get("security", spec["security"]) == [{"bearerAuth": []}]
 assert read["parameters"] == [patch["parameters"][0]]
 assert "requestBody" not in read
 assert read["responses"]["200"]["content"]["application/json"]["schema"] == result
-assert read["responses"]["200"]["headers"]["Cache-Control"]["schema"]["enum"] == ["no-store"]
+for operation in (read, patch):
+    cache_control = operation["responses"]["200"]["headers"]["Cache-Control"]
+    assert cache_control["required"] and cache_control["schema"]["enum"] == ["no-store"]
 assert set(spec["components"]["schemas"]["GroupCapacity"]["required"]) == {"id", "capacity", "revision"}
 for status in ("400", "401", "403", "404"):
     assert read["responses"][status] == patch["responses"][status]

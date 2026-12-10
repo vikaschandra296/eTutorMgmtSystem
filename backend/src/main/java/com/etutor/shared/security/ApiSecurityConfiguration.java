@@ -1,0 +1,57 @@
+package com.etutor.shared.security;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+
+@Configuration(proxyBeanMethods = false)
+public class ApiSecurityConfiguration {
+    public static final String CAPACITY_PATH = "/v1/academic/learning-groups/{groupId}/capacity";
+
+    @Bean
+    SecurityFilterChain security(HttpSecurity http, ObjectProvider<JwtDecoder> decoders, org.springframework.core.env.Environment environment, ObjectMapper json) throws Exception {
+        JwtDecoder decoder = decoders.getIfAvailable();
+        boolean capacityEnabled = decoder != null && environment.matchesProfiles("runtime-db");
+        var capacityPatch = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PATCH, CAPACITY_PATH);
+        if (capacityEnabled) {
+            http.csrf(csrf -> csrf.ignoringRequestMatchers(capacityPatch));
+        }
+        http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .authorizeHttpRequests(auth -> {
+                auth.requestMatchers(HttpMethod.GET, "/actuator/health").permitAll();
+                if (environment.matchesProfiles("local-docs")) {
+                    auth.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
+                        "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
+                }
+                if (capacityEnabled) {
+                    auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH).authenticated();
+                    auth.requestMatchers(capacityPatch).authenticated();
+                }
+                auth.anyRequest().denyAll();
+            });
+        if (decoder != null) {
+            var bearer = new BearerTokenAuthenticationEntryPoint();
+            http.oauth2ResourceServer(resource -> resource
+                .authenticationEntryPoint((request, response, failure) -> {
+                    bearer.commence(request, response, failure);
+                    response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+                    json.writeValue(response.getOutputStream(),
+                        ProblemDetail.forStatusAndDetail(HttpStatusCode.valueOf(response.getStatus()),
+                            "Bearer authentication failed."));
+                })
+                .jwt(jwt -> jwt.decoder(decoder)));
+        }
+        return http.build();
+    }
+}

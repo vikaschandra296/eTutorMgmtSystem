@@ -1,7 +1,7 @@
 name: PostgreSQL migration validation
 on:
   push:
-    branches: ['feature/04-database-foundation', develop]
+    branches: ['feature/04-database-foundation', 'integration/product-foundation', develop]
     paths: ['docs/04-database/**', '.github/workflows/postgresql-validation.yml']
   pull_request:
     paths: ['docs/04-database/**', '.github/workflows/postgresql-validation.yml']
@@ -44,8 +44,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 41
-          for version in $(seq -w 1 41); do
+          test "${#files[@]}" -eq 43
+          for version in $(seq -w 1 43); do
             matches=(docs/04-database/DB_MIGRATIONS/V0${version}__*.sql)
             test "${#matches[@]}" -eq 1
           done
@@ -92,7 +92,7 @@ jobs:
             test -f "$file"
             psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
           done
-          echo '41 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
+          echo '43 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify financial allocation index
         shell: bash
         run: |
@@ -164,6 +164,26 @@ jobs:
           print(f'Verified {len(counts)} distinct regression IDs')
           PY
           echo '599 automated cases (DB-T313–911); historical DB-T001–312 are not executable evidence.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify V042 atomic admission conversion
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/ADMISSION_CAPACITY_SMOKE.sql 2>&1 | tee validation-logs/admission-capacity.log
+          grep -q 'PASS: orphan committed reservation rejected and rolled back' validation-logs/admission-capacity.log
+          grep -q 'PASS: committed reservation converts to application enrollment' validation-logs/admission-capacity.log
+      - name: Restricted runtime role and RLS capacity guard
+        run: psql -X -v ON_ERROR_STOP=1 -f docs/04-database/validation/ADMISSION_CAPACITY_RESTRICTED_ROLE.sql
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned admission concurrency dependency
+        run: python -m pip install 'psycopg[binary]==3.2.9'
+      - name: Verify V042 concurrent admissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python docs/04-database/validation/admission_capacity_race.py 2>&1 | tee validation-logs/admission-capacity-races.log
+          test "$(grep -c '^PASS:' validation-logs/admission-capacity-races.log)" -eq 3
       - name: Financial guard performance baseline
         shell: bash
         run: |

@@ -26,6 +26,7 @@ DECLARE
  st uuid := gen_random_uuid();
  actual text;
 BEGIN
+ PERFORM set_config('app.tenant_id',t::text,true);
  INSERT INTO platform.tenant(id,slug,display_name,status) VALUES(t,'test-'||t,'Report Card Test','ACTIVE');
  INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES(t,br,'MAIN','Main','ACTIVE');
  INSERT INTO iam.membership(tenant_id,id,issuer,subject,status) VALUES(t,m,'test','maker','ACTIVE'),(t,b,'test','checker','ACTIVE');
