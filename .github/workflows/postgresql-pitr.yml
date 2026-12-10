@@ -21,7 +21,7 @@ jobs:
           PG_MAJOR: ${{ matrix.pg }}
         run: |
           set -euo pipefail
-          trap 'docker rm -f pitr-source pitr-target >/dev/null 2>&1 || true; docker volume rm pitr-archive pitr-backup >/dev/null 2>&1 || true' EXIT
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then docker logs pitr-source 2>&1 || true; docker logs pitr-target 2>&1 || true; fi; docker rm -f pitr-source pitr-target >/dev/null 2>&1 || true; docker volume rm pitr-archive pitr-backup >/dev/null 2>&1 || true' EXIT
           docker volume create pitr-archive
           docker volume create pitr-backup
           docker run -d --name pitr-source -e POSTGRES_PASSWORD=ci_only_password -v pitr-archive:/archive -v pitr-backup:/backup postgres:$PG_MAJOR -c wal_level=replica -c archive_mode=on -c 'archive_command=test ! -f /archive/%f && cp %p /archive/%f'
@@ -31,6 +31,7 @@ jobs:
           done
           docker exec pitr-source pg_isready -h 127.0.0.1 -U postgres
           docker exec pitr-source chown postgres:postgres /archive /backup
+          docker exec pitr-source chmod 0700 /backup
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE TABLE recovery_marker(id integer PRIMARY KEY);'
           docker exec -u postgres pitr-source pg_basebackup -D /backup -X stream -c fast
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'INSERT INTO recovery_marker VALUES (1);'
@@ -47,6 +48,7 @@ jobs:
           start=$SECONDS
           docker run -d --name pitr-target --user postgres -v pitr-archive:/archive:ro -v pitr-backup:/backup postgres:$PG_MAJOR bash -ec 'touch /backup/recovery.signal; printf "\nrestore_command = '\''cp /archive/%%f %%p'\''\nrecovery_target_name = '\''before_second_marker'\''\nrecovery_target_action = '\''promote'\''\narchive_mode = off\n" >> /backup/postgresql.auto.conf; exec postgres -D /backup'
           for i in {1..90}; do
+            if [ "$(docker inspect -f '{{.State.Running}}' pitr-target)" != true ]; then docker logs pitr-target; exit 1; fi
             if [ "$(docker exec pitr-target psql -U postgres -Atc 'SELECT NOT pg_is_in_recovery();' 2>/dev/null || true)" = t ]; then break; fi
             sleep 1
           done
