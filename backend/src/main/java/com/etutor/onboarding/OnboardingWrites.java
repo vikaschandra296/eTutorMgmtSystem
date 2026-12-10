@@ -91,7 +91,7 @@ public class OnboardingWrites {
                 UUID id = UUID.randomUUID();
                 int inserted = jdbc.update("""
                     INSERT INTO academic.learning_group (tenant_id,id,branch_id,year_id,program_id,code,capacity)
-                    SELECT b.tenant_id, ?, b.id, y.id, p.id, ?, ?
+                    SELECT b.tenant_id, ?, b.branch_id, y.id, p.id, ?, ?
                     FROM iam.branch_grant b JOIN academic.academic_year y ON y.tenant_id = b.tenant_id
                     JOIN academic.program p ON p.tenant_id = b.tenant_id
                     WHERE b.tenant_id = ? AND b.membership_id = ? AND b.branch_id = ? AND y.id = ? AND p.id = ?

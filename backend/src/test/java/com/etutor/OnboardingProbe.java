@@ -70,6 +70,8 @@ final class OnboardingProbe {
             var branchInput = Map.of("code", "ONBOARD", "name", "Onboarding Branch");
             assertStatus(400, client, base, "v1/institution/branches", jwt, "create",
                 Map.of("code", "EXTRA", "name", "Onboarding Branch", "tenantId", tenant));
+            assertStatus(400, client, base, "v1/institution/branches", jwt, "create",
+                Map.of("code", 123, "name", "Onboarding Branch"));
             var newBranch = create(201, client, base, "v1/institution/branches", jwt, "create", branchInput);
             assertEquals("ONBOARD", newBranch.required("code").asText());
             assertEquals("Onboarding Branch", newBranch.required("name").asText());
