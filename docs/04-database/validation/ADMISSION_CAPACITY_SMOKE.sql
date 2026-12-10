@@ -5,6 +5,7 @@ DECLARE t uuid:=current_setting('app.tenant_id')::uuid;
  b uuid:=gen_random_uuid(); y uuid:=gen_random_uuid(); p uuid:=gen_random_uuid(); g uuid:=gen_random_uuid();
  s1 uuid:=gen_random_uuid(); s2 uuid:=gen_random_uuid();
  a uuid:=gen_random_uuid();
+ a2 uuid:=gen_random_uuid(); s3 uuid:=gen_random_uuid();
 BEGIN
  INSERT INTO platform.tenant(id,slug,display_name,status) VALUES(t,'capacity-smoke','Synthetic','ACTIVE');
  INSERT INTO institution.branch(tenant_id,id,code,name,status) VALUES(t,b,'MAIN','Main','ACTIVE');
@@ -45,5 +46,27 @@ BEGIN
   RAISE EXCEPTION 'Expired reservation rollback failed';
  END IF;
  RAISE NOTICE 'PASS: expired reservation conversion rejected and rolled back';
+ -- A valid held seat is converted and enrolled in one transaction.
+ INSERT INTO student.person(tenant_id,id,student_no,legal_name)
+ VALUES(t,s3,'S3','Synthetic');
+ INSERT INTO admission.application(tenant_id,id,branch_id,group_id,application_no,applicant_name,status)
+ VALUES(t,a2,b,g,'APP2','Synthetic','APPROVED');
+ INSERT INTO admission.seat_reservation(tenant_id,application_id,group_id,status,expires_at)
+ VALUES(t,a2,g,'HELD',clock_timestamp()+interval '1 hour');
+ BEGIN
+  INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,application_id,starts_on,status)
+  VALUES(t,gen_random_uuid(),s3,g,a2,'2027-01-01','ACTIVE');
+  RAISE EXCEPTION 'Uncommitted application enrollment succeeded';
+ EXCEPTION WHEN check_violation THEN
+  IF SQLERRM <> 'Application enrollment requires committed reservation' THEN RAISE; END IF;
+ END;
+ UPDATE admission.seat_reservation SET status='COMMITTED'
+ WHERE tenant_id=t AND application_id=a2;
+ INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,application_id,starts_on,status)
+ VALUES(t,gen_random_uuid(),s3,g,a2,'2027-01-01','ACTIVE');
+ IF (SELECT count(*) FROM student.enrollment WHERE tenant_id=t AND group_id=g AND status='ACTIVE')<>3 THEN
+  RAISE EXCEPTION 'Committed seat conversion lost capacity invariant';
+ END IF;
+ RAISE NOTICE 'PASS: committed reservation converts to application enrollment';
 END $$;
 ROLLBACK;
