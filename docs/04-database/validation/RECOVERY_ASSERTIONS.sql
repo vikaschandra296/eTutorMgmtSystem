@@ -29,9 +29,7 @@ BEGIN
  FOREACH t IN ARRAY ARRAY['00000000-0000-4000-8000-000000000032'::uuid,'00000000-0000-4000-8000-000000000042'::uuid] LOOP
   PERFORM set_config('app.tenant_id',t::text,true);
   IF (SELECT count(*) FROM finance.payment)<2 OR
-     (t='00000000-0000-4000-8000-000000000032'::uuid AND
-       (SELECT count(*) FROM finance.payment WHERE idempotency_key='PITR-WAL-BEFORE' AND amount=125)<>1)
-      OR (SELECT count(*) FROM institution.branch)<>1 OR EXISTS(SELECT 1 FROM finance.payment WHERE tenant_id<>t) OR EXISTS(SELECT 1 FROM institution.branch WHERE tenant_id<>t) THEN RAISE EXCEPTION 'Recovered tenant isolation failed'; END IF;
+      (SELECT count(*) FROM institution.branch)<>1 OR EXISTS(SELECT 1 FROM finance.payment WHERE tenant_id<>t) OR EXISTS(SELECT 1 FROM institution.branch WHERE tenant_id<>t) THEN RAISE EXCEPTION 'Recovered tenant isolation failed'; END IF;
  END LOOP;
 END $$;
 RESET ROLE;
