@@ -3,6 +3,7 @@ package com.etutor.finance;
 import com.etutor.onboarding.OnboardingWrites;
 import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -43,6 +44,35 @@ public class OfflineCollectionCommands {
                 }
             }, PendingCollection::paymentId, branch);
     }
+
+    public ApprovedCollection approve(Authentication actor, String key, UUID branch, UUID payment,
+            LocalDate effectiveOn) {
+        return writes.executeForBranch(actor, key, "finance.offline_collection.approve",
+            List.of(branch, payment, effectiveOn), ApprovedCollection.class, 200, (tenant, membership) -> {
+                try {
+                    return jdbc.queryForObject("SELECT * FROM finance.approve_offline_cash(?, ?, ?, ?)",
+                        (rows, row) -> new ApprovedCollection(payment, rows.getObject("journal_id", UUID.class),
+                            rows.getObject("receipt_id", UUID.class), rows.getString("receipt_number"),
+                            rows.getBigDecimal("amount").toPlainString(), rows.getString("currency"), "SETTLED"),
+                        payment, branch, membership, effectiveOn);
+                } catch (RuntimeException failure) {
+                    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                        if (cause instanceof SQLException sql && sql.getSQLState() != null) {
+                            throw switch (sql.getSQLState()) {
+                                case "P0002" -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Offline collection unavailable.");
+                                case "P1001" -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Independent approval is required.");
+                                case "23514" -> new ResponseStatusException(HttpStatus.CONFLICT, "Offline collection cannot be posted.");
+                                default -> failure;
+                            };
+                        }
+                    }
+                    throw failure;
+                }
+            }, ApprovedCollection::paymentId, branch);
+    }
+
+    public record ApprovedCollection(UUID paymentId, UUID journalId, UUID receiptId, String receiptNumber,
+                                     String amount, String currency, String status) {}
 
     public record PendingCollection(UUID paymentId, UUID feeAccountId, String amount, String currency, String status) {}
 }

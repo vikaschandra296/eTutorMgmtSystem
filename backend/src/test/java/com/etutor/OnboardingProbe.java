@@ -26,6 +26,7 @@ final class OnboardingProbe {
             String inviteeOtherTenant, RSASSASigner signer) throws Exception {
         var source = new DriverManagerDataSource(url, user, password);
         var admin = new JdbcTemplate(source);
+        admin.execute("GRANT EXECUTE ON FUNCTION finance.approve_offline_cash(uuid,uuid,uuid,date) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.record_offline_cash(uuid,uuid,uuid,text,numeric) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.initialize_enrollment_fees(uuid,uuid,uuid,bigint,uuid) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION admission.transition_application(uuid,uuid,uuid,bigint,text) TO " + role);
@@ -58,7 +59,7 @@ final class OnboardingProbe {
         for (String permission : new String[]{"iam.admin.invite", "institution.branch.create", "academic.year.create",
                 "academic.program.create", "academic.group.create", "admission.application.create", "admission.application.submit",
                 "admission.application.review", "admission.application.approve",
-                "admission.application.reserve", "admission.application.enroll", "finance.enrollment.initialize", "finance.offline_collection.record"}) {
+                "admission.application.reserve", "admission.application.enroll", "finance.enrollment.initialize", "finance.offline_collection.record", "finance.offline_collection.approve"}) {
             admin.update("INSERT INTO iam.role_permission VALUES (?,?,?)", tenant, memberRole, permission);
         }
         // The capacity probe revokes this grant to check replay authorization.
@@ -122,7 +123,8 @@ final class OnboardingProbe {
             assertEquals("ACCEPTED", firstMembership.required("status").asText());
             assertEquals(bootstrapped, assertStatus(202, client, base, bootstrap, jwt, "bootstrap", firstAdmin));
             verifyBranchCreatorAccess(admin, source, role, client, base, firstAdminToken, jwt, provisioned,
-                UUID.fromString(firstMembership.required("membershipId").asText()));
+                UUID.fromString(firstMembership.required("membershipId").asText()),
+                TenantJpaJdbcTransactionProbe.checkerToken(signer, provisioned));
             admin.update("UPDATE platform.tenant SET status='SUSPENDED' WHERE id=?", provisioned);
             assertStatus(409, client, base, activation, jwt, "activation", Map.of());
             admin.update("UPDATE platform.provisioning_actor SET enabled=false WHERE issuer=? AND subject=?", ISSUER, SUBJECT);
@@ -215,7 +217,7 @@ final class OnboardingProbe {
     }
 
     private static void verifyBranchCreatorAccess(JdbcTemplate admin, DriverManagerDataSource source, String role, HttpClient client,
-            String base, String firstAdmin, String otherTenantAdmin, UUID tenant, UUID membership) throws Exception {
+            String base, String firstAdmin, String otherTenantAdmin, UUID tenant, UUID membership, String checker) throws Exception {
         String path = "v1/institution/branches";
         var input = Map.of("code", "FIRST", "name", "First Branch");
         admin.execute("REVOKE INSERT (tenant_id, membership_id, branch_id) ON iam.branch_grant FROM " + role);
@@ -286,7 +288,7 @@ final class OnboardingProbe {
             Integer.class, tenant));
 
         AdmissionEnrollmentProbe.verify(admin, source, role, client, base, firstAdmin, otherTenantAdmin,
-            tenant, branch, UUID.fromString(groupId), applicationId);
+            tenant, branch, UUID.fromString(groupId), applicationId, checker);
         admin.update("DELETE FROM iam.branch_grant WHERE tenant_id=? AND membership_id=? AND branch_id=?",
             tenant, membership, branch);
         assertEquals(first, assertStatus(201, client, base, path, firstAdmin, "first-branch", input));
@@ -294,8 +296,9 @@ final class OnboardingProbe {
         assertStatus(404, client, base, applications, firstAdmin, "application", applicationInput);
         assertStatus(404, client, base, applications + "/" + applicationId + "/approval", firstAdmin, "decide",
             Map.of("branchId", branch, "expectedVersion", 2));
-        assertEquals(0, admin.queryForObject("SELECT count(*) FROM iam.branch_grant WHERE branch_id=?",
-            Integer.class, branch));
+        assertEquals(0, admin.queryForObject("""
+            SELECT count(*) FROM iam.branch_grant WHERE tenant_id=? AND branch_id=? AND membership_id=?
+            """, Integer.class, tenant, branch, membership));
     }
 
     private static void verifyAdmissionDecisions(JdbcTemplate admin, HttpClient client, String base, String firstAdmin,

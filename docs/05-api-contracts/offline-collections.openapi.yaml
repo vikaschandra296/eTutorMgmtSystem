@@ -92,6 +92,99 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/finance/offline-collections/{paymentId}/approval:
+    post:
+      operationId: approveOfflineCashCollection
+      description: Requires finance.offline_collection.approve and access to the collection branch. The recorder cannot approve their own collection. Posts cash to the configured asset and unapplied liability accounts for the branch and currency. Settlement, balanced journal posting, receipt issuance and the payment event commit together. An identical authorized retry returns the same receipt.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [branchId, effectiveOn]
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                effectiveOn:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Collection settled or original receipt replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paymentId, journalId, receiptId, receiptNumber, amount, currency, status]
+                properties:
+                  paymentId:
+                    type: string
+                    format: uuid
+                  journalId:
+                    type: string
+                    format: uuid
+                  receiptId:
+                    type: string
+                    format: uuid
+                  receiptNumber:
+                    type: string
+                  amount:
+                    type: string
+                    pattern: '^[0-9]{1,15}\.[0-9]{4}$'
+                  currency:
+                    type: string
+                    pattern: '^[A-Z]{3}$'
+                  status:
+                    const: SETTLED
+        '400':
+          description: Invalid payment identifier or approval request
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Approval permission and independent checker required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Branch or collection unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Missing posting configuration, collection no longer pending, or idempotency conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearerAuth:
