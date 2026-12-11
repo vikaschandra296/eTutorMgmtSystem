@@ -243,7 +243,8 @@ final class TenantJpaJdbcTransactionProbe {
                 token(new RSASSASigner(trusted.getPrivate()), a, AUDIENCE),
                 invitationToken(new RSASSASigner(trusted.getPrivate()), b, "admin@example.invalid"),
                 invitationToken(new RSASSASigner(trusted.getPrivate()), b, "different@example.invalid"),
-                invitationToken(new RSASSASigner(trusted.getPrivate()), a, "admin@example.invalid"));
+                invitationToken(new RSASSASigner(trusted.getPrivate()), a, "admin@example.invalid"),
+                new RSASSASigner(trusted.getPrivate()));
             var runner = context.getBean(TenantTransactionRunner.class);
             var repository = context.getBean(BranchRepository.class);
             var tenantA = new VerifiedTenantContext(a, UUID.randomUUID(),
@@ -336,7 +337,7 @@ final class TenantJpaJdbcTransactionProbe {
         return jwt.serialize();
     }
 
-    private static String invitationToken(RSASSASigner signer, UUID tenant, String email) throws Exception {
+    static String invitationToken(RSASSASigner signer, UUID tenant, String email) throws Exception {
         var claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(AUDIENCE)
             .subject("invited-administrator").claim("tenant_id", tenant.toString())
             .claim("email", email).claim("email_verified", true)

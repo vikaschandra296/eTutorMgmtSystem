@@ -134,6 +134,75 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/platform/tenants/{tenantId}/first-admin-invitation:
+    post:
+      operationId: bootstrapFirstAdministrator
+      description: Requires a separately authorized platform actor and an active tenant with no memberships. Creates a single first-admin invitation. Repeating the same recipient for the active tenant returns the original invitation ID, including after acceptance. Invitees use the administrator invitation acceptance endpoint.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  minLength: 1
+                  maxLength: 254
+      responses:
+        '202':
+          description: First-admin invitation recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitationId]
+                properties:
+                  invitationId:
+                    type: string
+                    format: uuid
+        '400':
+          description: Invalid tenant identifier or email
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Platform bootstrap permission required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Tenant unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Tenant or recipient conflicts with the bootstrap rules
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     bearerAuth:
