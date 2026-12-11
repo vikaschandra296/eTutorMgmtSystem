@@ -1,6 +1,7 @@
 package com.etutor;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.nimbusds.jose.crypto.RSASSASigner;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -21,12 +22,13 @@ final class OnboardingProbe {
 
     static void run(String url, String user, String password, String role, UUID tenant, UUID branch,
             String patchBase, String jwt, String otherTenant, String invitee, String wrongEmail,
-            String inviteeOtherTenant) throws Exception {
+            String inviteeOtherTenant, RSASSASigner signer) throws Exception {
         var admin = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
         admin.execute("GRANT USAGE ON SCHEMA platform TO " + role);
         admin.execute("""
             GRANT EXECUTE ON FUNCTION platform.active_runtime_tenant(),
-            platform.request_tenant_provisioning(text,text,text,bytea,text,text), platform.activate_tenant(text,text,uuid) TO
+            platform.request_tenant_provisioning(text,text,text,bytea,text,text), platform.activate_tenant(text,text,uuid),
+            platform.bootstrap_first_administrator(text,text,uuid,text) TO
             """ + role);
         admin.execute("GRANT EXECUTE ON FUNCTION iam.accept_admin_invitation(uuid,text,text,text) TO " + role);
         admin.execute("GRANT INSERT ON iam.admin_invitation, academic.academic_year, academic.program, academic.learning_group TO " + role);
@@ -63,12 +65,34 @@ final class OnboardingProbe {
             assertStatus(400, client, base, "v1/platform/tenants/invalid/activation", jwt, "activation", Map.of());
             assertStatus(404, client, base, "v1/platform/tenants/" + UUID.randomUUID() + "/activation",
                 jwt, "activation", Map.of());
+            String bootstrap = "v1/platform/tenants/" + provisioned + "/first-admin-invitation";
+            var firstAdmin = Map.of("email", "first-admin@example.invalid");
+            assertStatus(403, client, base, bootstrap, jwt, "bootstrap", firstAdmin);
+            admin.update("UPDATE platform.provisioning_actor SET can_bootstrap_admin=true WHERE issuer=? AND subject=?",
+                ISSUER, SUBJECT);
+            assertStatus(409, client, base, bootstrap, jwt, "bootstrap", firstAdmin);
             var active = assertStatus(200, client, base, activation, jwt, "activation", Map.of());
             assertEquals(provisioned.toString(), active.required("tenantId").asText());
             assertEquals("ACTIVE", active.required("status").asText());
             assertEquals(1, active.required("version").longValue());
             assertEquals(active, assertStatus(200, client, base, activation, otherTenant, "repeat", Map.of()));
             assertEquals(1L, admin.queryForObject("SELECT version FROM platform.tenant WHERE id=?", Long.class, provisioned));
+            assertStatus(409, client, base, "v1/platform/tenants/" + tenant + "/first-admin-invitation",
+                jwt, "bootstrap", firstAdmin);
+            var bootstrapped = create(202, client, base, bootstrap, jwt, "bootstrap", firstAdmin);
+            UUID firstInvitationId = UUID.fromString(bootstrapped.required("invitationId").asText());
+            assertEquals(SUBJECT, admin.queryForObject("""
+                SELECT bootstrap_subject FROM iam.admin_invitation WHERE tenant_id=? AND id=?
+                """, String.class, provisioned, firstInvitationId));
+            assertStatus(409, client, base, bootstrap, jwt, "bootstrap", Map.of("email", "someone@example.invalid"));
+            String firstAdminToken = TenantJpaJdbcTransactionProbe.invitationToken(signer, provisioned, "first-admin@example.invalid");
+            String firstAcceptance = "v1/institution/admin-invitations/" + firstInvitationId + "/acceptance";
+            var firstMembership = create(200, client, base, firstAcceptance, firstAdminToken, "accept", Map.of());
+            assertEquals("ACCEPTED", firstMembership.required("status").asText());
+            assertEquals(bootstrapped, assertStatus(202, client, base, bootstrap, jwt, "bootstrap", firstAdmin));
+            var firstBranch = create(201, client, base, "v1/institution/branches", firstAdminToken, "first-branch",
+                Map.of("code", "FIRST", "name", "First Branch"));
+            assertEquals("ACTIVE", firstBranch.required("status").asText());
             admin.update("UPDATE platform.tenant SET status='SUSPENDED' WHERE id=?", provisioned);
             assertStatus(409, client, base, activation, jwt, "activation", Map.of());
             admin.update("UPDATE platform.provisioning_actor SET enabled=false WHERE issuer=? AND subject=?", ISSUER, SUBJECT);

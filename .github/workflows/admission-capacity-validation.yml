@@ -30,12 +30,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y postgresql-client
-      - name: Apply 46 migrations
+      - name: Apply 47 migrations
         shell: bash
         run: |
           set -euo pipefail
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 46
+          test "${#files[@]}" -eq 47
           for file in "${files[@]}"; do
             psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$file"
           done

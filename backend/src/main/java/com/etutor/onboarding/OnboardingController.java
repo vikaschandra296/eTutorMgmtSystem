@@ -49,16 +49,18 @@ public class OnboardingController {
         return writes.activate(auth, uuid(tenantId));
     }
 
+    @PostMapping(path = "/v1/platform/tenants/{tenantId}/first-admin-invitation", consumes = JSON)
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public OnboardingWrites.Bootstrap bootstrapAdministrator(Authentication auth, @PathVariable String tenantId,
+            @RequestBody JsonNode body) {
+        return writes.bootstrapAdministrator(auth, uuid(tenantId), invitationEmail(body));
+    }
+
     @PostMapping(path = "/v1/institution/admin-invitations", consumes = JSON)
     @ResponseStatus(HttpStatus.ACCEPTED)
     public OnboardingWrites.Invitation invite(Authentication auth,
             @RequestHeader(KEY) @ValidIdempotencyKey String key, @RequestBody JsonNode body) {
-        requireFields(body, "email");
-        String email = text(body, "email", 254);
-        if (!validator.validate(new InvitationEmail(email)).isEmpty()) {
-            throw invalid();
-        }
-        return writes.invite(auth, key, email);
+        return writes.invite(auth, key, invitationEmail(body));
     }
 
     @PostMapping("/v1/institution/admin-invitations/{invitationId}/acceptance")
@@ -102,6 +104,15 @@ public class OnboardingController {
         }
         return writes.createGroup(auth, key, uuid(body, "branchId"), uuid(body, "yearId"),
             uuid(body, "programId"), text(body, "code", 40), capacity.intValue());
+    }
+
+    private String invitationEmail(JsonNode body) {
+        requireFields(body, "email");
+        String email = text(body, "email", 254);
+        if (!validator.validate(new InvitationEmail(email)).isEmpty()) {
+            throw invalid();
+        }
+        return email;
     }
 
     private record InvitationEmail(@Email String address) {}

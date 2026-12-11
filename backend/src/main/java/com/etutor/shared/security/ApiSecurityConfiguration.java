@@ -29,6 +29,7 @@ public class ApiSecurityConfiguration {
         var paths = PathPatternRequestMatcher.withDefaults();
         RequestMatcher[] onboarding = Stream.of(
             "/v1/platform/tenants", "/v1/platform/tenants/{tenantId}/activation",
+            "/v1/platform/tenants/{tenantId}/first-admin-invitation",
             "/v1/institution/admin-invitations", "/v1/institution/admin-invitations/{invitationId}/acceptance",
             "/v1/institution/branches",
             "/v1/academic/academic-years", "/v1/academic/programs", "/v1/academic/learning-groups")

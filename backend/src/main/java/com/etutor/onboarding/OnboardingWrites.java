@@ -71,6 +71,25 @@ public class OnboardingWrites {
         }
     }
 
+    public record Bootstrap(UUID invitationId) {}
+
+    @Transactional
+    public Bootstrap bootstrapAdministrator(Authentication authentication, UUID tenant, String email) {
+        var actor = actors.resolve(authentication);
+        try {
+            UUID invitation = jdbc.queryForObject("SELECT platform.bootstrap_first_administrator(?, ?, ?, ?)",
+                UUID.class, actor.issuer(), actor.subject(), tenant, email);
+            return new Bootstrap(invitation);
+        } catch (RuntimeException failure) {
+            throw switch (sqlState(failure)) {
+                case "P0002" -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Tenant unavailable.");
+                case "22023" -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid administrator recipient.");
+                case "23514" -> conflict();
+                default -> translate(failure);
+            };
+        }
+    }
+
     public Invitation invite(Authentication auth, String key, String email) {
         return execute(auth, key, "iam.admin.invite", List.of(email), Invitation.class, 202, (tenant, member) -> {
             UUID id = UUID.randomUUID();
