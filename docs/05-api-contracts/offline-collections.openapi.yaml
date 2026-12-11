@@ -1,0 +1,114 @@
+openapi: 3.1.0
+info:
+  title: Offline fee collections
+  version: 0.1.0
+paths:
+  /v1/finance/offline-collections:
+    post:
+      operationId: recordOfflineCashCollection
+      description: Requires finance.offline_collection.record and a branch grant for the fee account. Records a pending cash collection for independent review. The account determines the currency. An identical authorized retry returns the original result. The same reference may be recorded only once per branch.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [branchId, feeAccountId, cashReference, amount]
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                feeAccountId:
+                  type: string
+                  format: uuid
+                cashReference:
+                  type: string
+                  pattern: '^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$'
+                amount:
+                  type: string
+                  pattern: '^[0-9]{1,15}(\.[0-9]{1,4})?$'
+                  description: Positive decimal with up to four fractional digits.
+      responses:
+        '202':
+          description: Pending cash collection recorded or original result replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paymentId, feeAccountId, amount, currency, status]
+                properties:
+                  paymentId:
+                    type: string
+                    format: uuid
+                  feeAccountId:
+                    type: string
+                    format: uuid
+                  amount:
+                    type: string
+                    pattern: '^[0-9]{1,15}\.[0-9]{4}$'
+                  currency:
+                    type: string
+                    pattern: '^[A-Z]{3}$'
+                  status:
+                    const: PENDING
+        '400':
+          description: Invalid collection or retry key
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Offline collection permission required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Branch or fee account unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Duplicate cash reference or idempotency conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

@@ -1,5 +1,6 @@
 package com.etutor.shared.security;
 
+import com.etutor.finance.OfflineCollectionController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.stream.Stream;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -37,7 +38,7 @@ public class ApiSecurityConfiguration {
             "/v1/admissions/applications", "/v1/admissions/applications/{applicationId}/submission",
             "/v1/admissions/applications/{applicationId}/review", "/v1/admissions/applications/{applicationId}/approval",
             "/v1/admissions/applications/{applicationId}/seat-reservation", "/v1/admissions/applications/{applicationId}/enrollment",
-            "/v1/admissions/applications/{applicationId}/fee-initialization")
+            "/v1/admissions/applications/{applicationId}/fee-initialization", OfflineCollectionController.PATH)
             .map(path -> paths.matcher(HttpMethod.POST, path)).toArray(RequestMatcher[]::new);
         if (capacityEnabled) {
             http.csrf(csrf -> csrf.ignoringRequestMatchers(capacityPatch).ignoringRequestMatchers(onboarding));
