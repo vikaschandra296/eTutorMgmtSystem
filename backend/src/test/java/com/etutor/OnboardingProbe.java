@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.sql.DriverManager;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,7 +31,11 @@ final class OnboardingProbe {
             platform.request_tenant_provisioning(text,text,text,bytea,text,text), platform.activate_tenant(text,text,uuid),
             platform.bootstrap_first_administrator(text,text,uuid,text) TO
             """ + role);
-        admin.execute("GRANT EXECUTE ON FUNCTION iam.accept_admin_invitation(uuid,text,text,text) TO " + role);
+        admin.execute("GRANT EXECUTE ON FUNCTION iam.accept_admin_invitation(uuid,text,text,text), "
+            + "iam.reissue_expired_admin_invitation(uuid) TO " + role);
+        admin.execute("CREATE ROLE etutor_ci_invitation_dispatch NOLOGIN");
+        admin.execute("GRANT USAGE ON SCHEMA iam TO etutor_ci_invitation_dispatch");
+        admin.execute("GRANT EXECUTE ON FUNCTION iam.pending_admin_invitation_email(uuid) TO etutor_ci_invitation_dispatch");
         admin.execute("GRANT INSERT ON iam.admin_invitation, academic.academic_year, academic.program, academic.learning_group TO " + role);
         admin.execute("GRANT SELECT (tenant_id,id) ON academic.academic_year, academic.program TO " + role);
         UUID member = admin.queryForObject("SELECT id FROM iam.membership WHERE tenant_id=? AND issuer=? AND subject=?",
@@ -86,8 +91,19 @@ final class OnboardingProbe {
                 """, String.class, provisioned, firstInvitationId));
             assertStatus(409, client, base, bootstrap, jwt, "bootstrap", Map.of("email", "someone@example.invalid"));
             String firstAdminToken = TenantJpaJdbcTransactionProbe.invitationToken(signer, provisioned, "first-admin@example.invalid");
-            String firstAcceptance = "v1/institution/admin-invitations/" + firstInvitationId + "/acceptance";
+            assertQueued(admin, provisioned, firstInvitationId);
+            expire(admin, provisioned, firstInvitationId);
+            bootstrapped = create(202, client, base, bootstrap, jwt, "bootstrap", firstAdmin);
+            UUID replacementBootstrapId = UUID.fromString(bootstrapped.required("invitationId").asText());
+            assertNotEquals(firstInvitationId, replacementBootstrapId);
+            assertQueued(admin, provisioned, replacementBootstrapId);
+            assertNull(dispatchAddress(url, user, password, provisioned, firstInvitationId));
+            assertEquals("first-admin@example.invalid", dispatchAddress(url, user, password, provisioned, replacementBootstrapId));
+            assertStatus(404, client, base, "v1/institution/admin-invitations/" + firstInvitationId + "/acceptance",
+                firstAdminToken, "accept", Map.of());
+            String firstAcceptance = "v1/institution/admin-invitations/" + replacementBootstrapId + "/acceptance";
             var firstMembership = create(200, client, base, firstAcceptance, firstAdminToken, "accept", Map.of());
+            assertNull(dispatchAddress(url, user, password, provisioned, replacementBootstrapId));
             assertEquals("ACCEPTED", firstMembership.required("status").asText());
             assertEquals(bootstrapped, assertStatus(202, client, base, bootstrap, jwt, "bootstrap", firstAdmin));
             var firstBranch = create(201, client, base, "v1/institution/branches", firstAdminToken, "first-branch",
@@ -116,12 +132,23 @@ final class OnboardingProbe {
             assertStatus(403, client, base, acceptance, jwt, "accept", Map.of());
             assertStatus(404, client, base, acceptance, wrongEmail, "accept", Map.of());
             assertStatus(404, client, base, acceptance, inviteeOtherTenant, "accept", Map.of());
-            admin.update("UPDATE iam.admin_invitation SET created_at=clock_timestamp()-interval '8 days' WHERE tenant_id=? AND id=?",
-                tenant, invitation);
+            assertQueued(admin, tenant, invitation);
+            assertNull(dispatchAddress(url, user, password, provisioned, invitation));
+            String reissue = "v1/institution/admin-invitations/" + invitation + "/reissue";
+            assertStatus(409, client, base, reissue, jwt, "create", Map.of());
+            expire(admin, tenant, invitation);
             assertStatus(409, client, base, acceptance, invitee, "accept", Map.of());
-            admin.update("UPDATE iam.admin_invitation SET created_at=clock_timestamp() WHERE tenant_id=? AND id=?",
-                tenant, invitation);
+            assertNull(dispatchAddress(url, user, password, tenant, invitation));
+            assertStatus(403, client, base, reissue, otherTenant, "create", Map.of());
+            var replacement = create(202, client, base, reissue, jwt, "create", Map.of());
+            UUID replacementId = UUID.fromString(replacement.required("invitationId").asText());
+            assertNotEquals(invitation, replacementId);
+            assertQueued(admin, tenant, replacementId);
+            assertEquals("admin@example.invalid", dispatchAddress(url, user, password, tenant, replacementId));
+            assertStatus(404, client, base, acceptance, invitee, "accept", Map.of());
+            acceptance = "v1/institution/admin-invitations/" + replacementId + "/acceptance";
             var accepted = create(200, client, base, acceptance, invitee, "accept", Map.of());
+            assertNull(dispatchAddress(url, user, password, tenant, replacementId));
             assertEquals("ACCEPTED", accepted.required("status").asText());
             UUID acceptedMember = UUID.fromString(accepted.required("membershipId").asText());
             assertEquals(1, admin.queryForObject("""
@@ -131,7 +158,7 @@ final class OnboardingProbe {
             assertEquals(acceptedMember, admin.queryForObject("""
                 SELECT accepted_membership_id FROM iam.admin_invitation
                 WHERE tenant_id=? AND id=? AND status='ACCEPTED'
-                """, UUID.class, tenant, invitation));
+                """, UUID.class, tenant, replacementId));
             admin.update("UPDATE iam.membership SET status='REVOKED' WHERE tenant_id=? AND id=?", tenant, acceptedMember);
             assertStatus(409, client, base, acceptance, invitee, "accept", Map.of());
 
@@ -170,6 +197,41 @@ final class OnboardingProbe {
             admin.update("UPDATE platform.tenant SET status='SUSPENDED' WHERE id=?", tenant);
             assertStatus(403, client, base, "v1/institution/branches", jwt, "create", branchInput);
             admin.update("UPDATE platform.tenant SET status='ACTIVE' WHERE id=?", tenant);
+        }
+    }
+
+    private static void assertQueued(JdbcTemplate admin, UUID tenant, UUID invitation) {
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM integration.outbox
+            WHERE tenant_id=? AND event_id=? AND aggregate_id=event_id AND schema_version=1
+              AND event_type='AdminInvitationDeliveryRequested'
+              AND payload=jsonb_build_object('invitationId', event_id)
+            """, Integer.class, tenant, invitation));
+    }
+
+    private static void expire(JdbcTemplate admin, UUID tenant, UUID invitation) {
+        admin.update("UPDATE iam.admin_invitation SET created_at=clock_timestamp()-interval '8 days' WHERE tenant_id=? AND id=?",
+            tenant, invitation);
+    }
+
+    private static String dispatchAddress(String url, String user, String password, UUID tenant, UUID invitation)
+            throws Exception {
+        try (var connection = DriverManager.getConnection(url, user, password)) {
+            connection.setAutoCommit(false);
+            try (var role = connection.createStatement();
+                 var scope = connection.prepareStatement("SELECT set_config('app.tenant_id', ?, true)");
+                 var dispatch = connection.prepareStatement("SELECT iam.pending_admin_invitation_email(?)")) {
+                role.execute("SET LOCAL ROLE etutor_ci_invitation_dispatch");
+                scope.setString(1, tenant.toString());
+                scope.execute();
+                dispatch.setObject(1, invitation);
+                try (var rows = dispatch.executeQuery()) {
+                    assertTrue(rows.next());
+                    return rows.getString(1);
+                }
+            } finally {
+                connection.rollback();
+            }
         }
     }
 

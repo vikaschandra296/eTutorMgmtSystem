@@ -2,6 +2,7 @@
 Envelope: eventId UUID, eventType, schemaVersion, occurredAt UTC, tenantId, aggregateId, aggregateVersion, correlationId, causationId, payload. BranchId where applicable. Partition by tenant + aggregate ID. No medical details, passwords or unnecessary PII.
 | Event | Producer | Consumers |
 |---|---|---|
+| AdminInvitationDeliveryRequested | identity | notification |
 | TenantProvisioned | platform | institution, identity |
 | AdmissionApproved | admission | admission saga |
 | StudentEnrolled | student | admission, finance, reporting |
@@ -15,3 +16,5 @@ Envelope: eventId UUID, eventType, schemaVersion, occurredAt UTC, tenantId, aggr
 | PayrollFinalized | hr | notification |
 | CertificateIssued | examination | document |
 At-least-once delivery: outbox in same transaction, consumer inbox unique event ID, offset commit after DB commit. Bounded retries with jitter, DLQ and authorized replay. JSON Schema definitions pending Phase 5.
+
+`AdminInvitationDeliveryRequested` v1 carries only `invitationId` in its payload. The event ID is also the invitation ID. Resolve the current recipient immediately before sending, and acknowledge stale events without submitting them to the provider.

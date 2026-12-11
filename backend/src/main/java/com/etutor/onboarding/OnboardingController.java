@@ -63,6 +63,13 @@ public class OnboardingController {
         return writes.invite(auth, key, invitationEmail(body));
     }
 
+    @PostMapping("/v1/institution/admin-invitations/{invitationId}/reissue")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public OnboardingWrites.Invitation reissueInvitation(Authentication auth, @PathVariable String invitationId,
+            @RequestHeader(KEY) @ValidIdempotencyKey String key) {
+        return writes.reissueInvitation(auth, key, uuid(invitationId));
+    }
+
     @PostMapping("/v1/institution/admin-invitations/{invitationId}/acceptance")
     public OnboardingWrites.Acceptance acceptInvitation(Authentication auth, @PathVariable String invitationId) {
         return writes.acceptInvitation(auth, uuid(invitationId));
