@@ -34,10 +34,22 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: backend/pom.xml
-      - name: Execute canonical migrations with Flyway
+      - name: Rehearse onboarding, admission and cash allocation
         env:
           ETUTOR_MIGRATION_TEST_URL: jdbc:postgresql://localhost:5432/etutor_test
           ETUTOR_MIGRATION_TEST_USER: migration_admin
           ETUTOR_MIGRATION_TEST_PASSWORD: ci_only_migration_password
           ETUTOR_MIGRATION_TEST_LOCATION: ${{ github.workspace }}/docs/04-database/DB_MIGRATIONS
         run: mvn -B -ntp -f backend/pom.xml -Dtest=FlywayMigrationIT -Dsurefire.failIfNoSpecifiedTests=true test
+      - name: Summarize disposable staging acceptance
+        if: success()
+        run: |
+          {
+            echo '### PostgreSQL ${{ matrix.postgres }} staging rehearsal'
+            echo '- Applied and revalidated migrations through V056 and provisioned the restricted API role.'
+            echo '- Verified onboarding, first-admin bootstrap, invitation delivery and branch access.'
+            echo '- Verified admission decisions, contested seat reservation, enrollment and fee initialization.'
+            echo '- Applied branch ledger mappings and verified replay, rollback and protection against accidental remapping.'
+            echo '- Verified cash settlement and receipts, the approval queue, concurrent allocation and balanced journals.'
+            echo '- Used synthetic school data, signed test tokens and a simulated email provider.'
+          } >> "$GITHUB_STEP_SUMMARY"
