@@ -185,13 +185,183 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/finance/offline-collections/{paymentId}/allocation-requests:
+    post:
+      operationId: requestOfflineCashAllocation
+      description: Requires finance.offline_collection.allocate and access to the payment branch. Requests allocation of settled cash to a demand on the same fee account. The effective date must be on or after the cash settlement date. The request leaves balances unchanged pending independent approval.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/AllocationIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [branchId, demandId, amount, effectiveOn]
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                demandId:
+                  type: string
+                  format: uuid
+                amount:
+                  type: string
+                  pattern: '^[0-9]{1,15}(\.[0-9]{1,4})?$'
+                  description: Positive decimal with up to four fractional digits.
+                effectiveOn:
+                  type: string
+                  format: date
+      responses:
+        '202':
+          description: Request recorded or original result replayed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Allocation'
+                  - type: object
+                    required: [status]
+                    properties:
+                      status:
+                        const: PENDING
+        '400':
+          $ref: '#/components/responses/InvalidAllocation'
+        '401':
+          $ref: '#/components/responses/AllocationAuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AllocationForbidden'
+        '404':
+          $ref: '#/components/responses/AllocationUnavailable'
+        '409':
+          $ref: '#/components/responses/AllocationConflict'
+  /v1/finance/offline-collections/allocation-requests/{requestId}/approval:
+    post:
+      operationId: approveOfflineCashAllocation
+      description: Requires finance.offline_collection.approve_allocation and access to the payment branch. The approver must differ from the requester. Posts one allocation per payment and demand pair and a balanced journal in the same transaction. An identical authorized retry returns the original result.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/AllocationIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [branchId]
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Allocation posted or original result replayed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Allocation'
+                  - type: object
+                    required: [status, journalId]
+                    properties:
+                      status:
+                        const: POSTED
+                      journalId:
+                        type: string
+                        format: uuid
+        '400':
+          $ref: '#/components/responses/InvalidAllocation'
+        '401':
+          $ref: '#/components/responses/AllocationAuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AllocationForbidden'
+        '404':
+          $ref: '#/components/responses/AllocationUnavailable'
+        '409':
+          $ref: '#/components/responses/AllocationConflict'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  parameters:
+    AllocationIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    InvalidAllocation:
+      description: Invalid identifier, request body, or retry key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AllocationAuthenticationRequired:
+      description: Authentication required
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AllocationForbidden:
+      description: Allocation permission or independent approver required
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AllocationUnavailable:
+      description: Branch, payment, demand, or allocation request unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AllocationConflict:
+      description: Payment or demand balance, accounting date, posting configuration, allocation state, or retry key conflicts
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
   schemas:
+    Allocation:
+      type: object
+      required: [requestId, paymentId, demandId, amount, currency]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        demandId:
+          type: string
+          format: uuid
+        amount:
+          type: string
+          pattern: '^[0-9]{1,15}\.[0-9]{4}$'
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
     Problem:
       type: object
       required: [type, title, status]

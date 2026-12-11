@@ -71,6 +71,56 @@ public class OfflineCollectionCommands {
             }, ApprovedCollection::paymentId, branch);
     }
 
+    public PendingAllocation requestAllocation(Authentication actor, String key, UUID branch, UUID payment,
+            UUID demand, BigDecimal amount, LocalDate effectiveOn) {
+        return writes.executeForBranch(actor, key, "finance.offline_collection.allocate",
+            List.of(branch, payment, demand, amount, effectiveOn), PendingAllocation.class, 202, (tenant, membership) -> {
+                try {
+                    return jdbc.queryForObject("SELECT * FROM finance.request_offline_cash_allocation(?, ?, ?, ?, ?, ?)",
+                        (rows, row) -> new PendingAllocation(rows.getObject("request_id", UUID.class), payment, demand,
+                            amount.toPlainString(), rows.getString("currency"), "PENDING"),
+                        payment, branch, demand, membership, amount, effectiveOn);
+                } catch (RuntimeException failure) {
+                    throw allocationFailure(failure);
+                }
+            }, PendingAllocation::requestId, branch);
+    }
+
+    public PostedAllocation approveAllocation(Authentication actor, String key, UUID branch, UUID request) {
+        return writes.executeForBranch(actor, key, "finance.offline_collection.approve_allocation",
+            List.of(branch, request), PostedAllocation.class, 200, (tenant, membership) -> {
+                try {
+                    return jdbc.queryForObject("SELECT * FROM finance.approve_offline_cash_allocation(?, ?, ?)",
+                        (rows, row) -> new PostedAllocation(request, rows.getObject("payment_id", UUID.class),
+                            rows.getObject("demand_id", UUID.class), rows.getObject("journal_id", UUID.class),
+                            rows.getBigDecimal("amount").toPlainString(), rows.getString("currency"), "POSTED"),
+                        request, branch, membership);
+                } catch (RuntimeException failure) {
+                    throw allocationFailure(failure);
+                }
+            }, PostedAllocation::requestId, branch);
+    }
+
+    private static RuntimeException allocationFailure(RuntimeException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && sql.getSQLState() != null) {
+                return switch (sql.getSQLState()) {
+                    case "P0002" -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payment, demand, or allocation unavailable.");
+                    case "P1001" -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Independent allocation approval is required.");
+                    case "23505", "23514" -> new ResponseStatusException(HttpStatus.CONFLICT, "Allocation cannot be posted.");
+                    default -> failure;
+                };
+            }
+        }
+        return failure;
+    }
+
+    public record PendingAllocation(UUID requestId, UUID paymentId, UUID demandId, String amount, String currency,
+                                    String status) {}
+
+    public record PostedAllocation(UUID requestId, UUID paymentId, UUID demandId, UUID journalId, String amount,
+                                   String currency, String status) {}
+
     public record ApprovedCollection(UUID paymentId, UUID journalId, UUID receiptId, String receiptNumber,
                                      String amount, String currency, String status) {}
 

@@ -39,7 +39,8 @@ public class ApiSecurityConfiguration {
             "/v1/admissions/applications/{applicationId}/review", "/v1/admissions/applications/{applicationId}/approval",
             "/v1/admissions/applications/{applicationId}/seat-reservation", "/v1/admissions/applications/{applicationId}/enrollment",
             "/v1/admissions/applications/{applicationId}/fee-initialization", OfflineCollectionController.PATH,
-            OfflineCollectionController.APPROVAL_PATH)
+            OfflineCollectionController.APPROVAL_PATH, OfflineCollectionController.ALLOCATION_PATH,
+            OfflineCollectionController.ALLOCATION_APPROVAL_PATH)
             .map(path -> paths.matcher(HttpMethod.POST, path)).toArray(RequestMatcher[]::new);
         if (capacityEnabled) {
             http.csrf(csrf -> csrf.ignoringRequestMatchers(capacityPatch).ignoringRequestMatchers(onboarding));

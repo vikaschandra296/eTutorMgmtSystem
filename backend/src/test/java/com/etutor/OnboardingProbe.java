@@ -26,6 +26,10 @@ final class OnboardingProbe {
             String inviteeOtherTenant, RSASSASigner signer) throws Exception {
         var source = new DriverManagerDataSource(url, user, password);
         var admin = new JdbcTemplate(source);
+        admin.execute("""
+            GRANT EXECUTE ON FUNCTION finance.request_offline_cash_allocation(uuid,uuid,uuid,uuid,numeric,date),
+                finance.approve_offline_cash_allocation(uuid,uuid,uuid) TO
+            """ + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.approve_offline_cash(uuid,uuid,uuid,date) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.record_offline_cash(uuid,uuid,uuid,text,numeric) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.initialize_enrollment_fees(uuid,uuid,uuid,bigint,uuid) TO " + role);
@@ -59,7 +63,8 @@ final class OnboardingProbe {
         for (String permission : new String[]{"iam.admin.invite", "institution.branch.create", "academic.year.create",
                 "academic.program.create", "academic.group.create", "admission.application.create", "admission.application.submit",
                 "admission.application.review", "admission.application.approve",
-                "admission.application.reserve", "admission.application.enroll", "finance.enrollment.initialize", "finance.offline_collection.record", "finance.offline_collection.approve"}) {
+                "admission.application.reserve", "admission.application.enroll", "finance.enrollment.initialize", "finance.offline_collection.record", "finance.offline_collection.approve",
+                "finance.offline_collection.allocate", "finance.offline_collection.approve_allocation"}) {
             admin.update("INSERT INTO iam.role_permission VALUES (?,?,?)", tenant, memberRole, permission);
         }
         // The capacity probe revokes this grant to check replay authorization.
@@ -287,7 +292,7 @@ final class OnboardingProbe {
         assertEquals(0, admin.queryForObject("SELECT count(*) FROM admission.seat_reservation WHERE tenant_id=?",
             Integer.class, tenant));
 
-        AdmissionEnrollmentProbe.verify(admin, source, role, client, base, firstAdmin, otherTenantAdmin,
+        AdmissionEnrollmentProbe.verify(admin, source, client, base, firstAdmin, otherTenantAdmin,
             tenant, branch, UUID.fromString(groupId), applicationId, checker);
         admin.update("DELETE FROM iam.branch_grant WHERE tenant_id=? AND membership_id=? AND branch_id=?",
             tenant, membership, branch);
