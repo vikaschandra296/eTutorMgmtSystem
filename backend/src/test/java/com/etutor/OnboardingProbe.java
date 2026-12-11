@@ -30,6 +30,9 @@ final class OnboardingProbe {
             GRANT EXECUTE ON FUNCTION finance.request_offline_cash_allocation(uuid,uuid,uuid,uuid,numeric,date),
                 finance.approve_offline_cash_allocation(uuid,uuid,uuid) TO
             """ + role);
+        admin.execute("""
+            GRANT EXECUTE ON FUNCTION finance.pending_offline_cash_allocations(text,text,uuid,timestamptz,uuid,integer) TO
+            """ + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.approve_offline_cash(uuid,uuid,uuid,date) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.record_offline_cash(uuid,uuid,uuid,text,numeric) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.initialize_enrollment_fees(uuid,uuid,uuid,bigint,uuid) TO " + role);

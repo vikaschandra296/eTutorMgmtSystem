@@ -244,6 +244,85 @@ paths:
           $ref: '#/components/responses/AllocationUnavailable'
         '409':
           $ref: '#/components/responses/AllocationConflict'
+  /v1/finance/offline-collections/allocation-requests:
+    get:
+      operationId: listPendingOfflineCashAllocations
+      description: Requires allocation approval permission and a grant for the selected branch. Returns pending requests made by other staff for settled collections, oldest first. Approval checks the available payment and demand balances when it posts. Use both cursor fields from the previous page to continue.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: branchId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+        - name: afterRequestedAt
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Timestamp of the last returned row, with microsecond precision or coarser.
+        - name: afterRequestId
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Request ID of the last returned row.
+      responses:
+        '200':
+          description: Pending requests in the selected branch
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/Allocation'
+                        - type: object
+                          required: [effectiveOn, requestedAt]
+                          properties:
+                            effectiveOn:
+                              type: string
+                              format: date
+                            requestedAt:
+                              type: string
+                              format: date-time
+                  nextCursor:
+                    type: [object, 'null']
+                    required: [requestedAt, requestId]
+                    properties:
+                      requestedAt:
+                        type: string
+                        format: date-time
+                      requestId:
+                        type: string
+                        format: uuid
+        '400':
+          $ref: '#/components/responses/InvalidAllocation'
+        '401':
+          $ref: '#/components/responses/AllocationAuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AllocationForbidden'
+        '404':
+          $ref: '#/components/responses/AllocationUnavailable'
   /v1/finance/offline-collections/allocation-requests/{requestId}/approval:
     post:
       operationId: approveOfflineCashAllocation
