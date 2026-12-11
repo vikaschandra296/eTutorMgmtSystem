@@ -108,7 +108,7 @@ BEGIN
 
     INSERT INTO finance.offline_cash_allocation_request(
         tenant_id,id,payment_id,demand_id,account_id,amount,effective_on,requested_by)
-    VALUES (tenant,request_id_value,target_payment,target_demand,fee_account,requested_amount,effective_date);
+    VALUES (tenant,request_id_value,target_payment,target_demand,fee_account,requested_amount,effective_date,maker);
 
     RETURN QUERY SELECT request_id_value,payment_currency::text;
 END;
