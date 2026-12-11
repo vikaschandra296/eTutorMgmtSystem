@@ -4,6 +4,12 @@ The [Flyway migration validation workflow](../../.github/workflows/flyway-valida
 
 For persistent staging, provide a target database, backend deployment and test identity provider with separate requester and approver identities. Apply migrations through V056 and [provision the restricted API login](../../backend/PERSISTENCE_ARCHITECTURE.md#apply-the-runtime-grants). Configure the runtime database connection and the actual staging issuer and audience before running acceptance.
 
+## Deploy the verified backend image
+
+Use the `etutor-backend-<commit>` artifact from a successful [Backend foundation workflow](../../.github/workflows/backend-foundation.yml) on `integration/product-foundation`. Verify `SHA256SUMS` in the downloaded artifact directory, then import the image into the deployment platform. For a Docker host, run `sha256sum -c SHA256SUMS` and `docker image load -i etutor-backend.tar.gz`. The image tag is the tested Git commit. CI starts the image as a non-root user and probes its HTTP health endpoint.
+
+Set `SPRING_PROFILES_ACTIVE=runtime-db`, the restricted `ETUTOR_RUNTIME_DB_URL`, `ETUTOR_RUNTIME_DB_USER` and `ETUTOR_RUNTIME_DB_PASSWORD`, and `ETUTOR_SECURITY_JWT_ENABLED=true` with `ETUTOR_SECURITY_JWT_ISSUER` and `ETUTOR_SECURITY_JWT_AUDIENCE`. Supply credentials from the staging secret store. Mount the PostgreSQL server CA for remote connections and reference it in the JDBC URL with `sslmode=verify-full`. Run with a read-only root filesystem and writable temporary storage for `/tmp`. Route staging HTTPS traffic to port 8080 and use `/actuator/health` for the startup check.
+
 ## Apply branch ledger mappings
 
 Prepare one approved JSON file per branch and currency. Use existing ledger account and fee head codes for that tenant. For example, this synthetic mapping uses an asset for cash, a liability for unapplied cash, a revenue account for tuition and a separate liability for deposits.
