@@ -53,7 +53,7 @@ public class ApiSecurityConfiguration {
                         "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                 }
                 if (capacityEnabled) {
-                    auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH).authenticated();
+                    auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH, OfflineCollectionController.ALLOCATION_QUEUE_PATH).authenticated();
                     auth.requestMatchers(capacityPatch).authenticated();
                     auth.requestMatchers(onboarding).authenticated();
                 }

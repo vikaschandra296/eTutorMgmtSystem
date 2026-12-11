@@ -4,15 +4,20 @@ import com.etutor.shared.validation.ValidIdempotencyKey;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -24,12 +29,39 @@ public class OfflineCollectionController {
     public static final String APPROVAL_PATH = PATH + "/{paymentId}/approval";
 
     public static final String ALLOCATION_PATH = PATH + "/{paymentId}/allocation-requests";
-    public static final String ALLOCATION_APPROVAL_PATH = PATH + "/allocation-requests/{requestId}/approval";
+    public static final String ALLOCATION_QUEUE_PATH = PATH + "/allocation-requests";
+    public static final String ALLOCATION_APPROVAL_PATH = ALLOCATION_QUEUE_PATH + "/{requestId}/approval";
 
     private final OfflineCollectionCommands commands;
+    private final OfflineCashAllocationQueue allocationQueue;
 
-    public OfflineCollectionController(OfflineCollectionCommands commands) {
+    public OfflineCollectionController(OfflineCollectionCommands commands, OfflineCashAllocationQueue allocationQueue) {
         this.commands = commands;
+        this.allocationQueue = allocationQueue;
+    }
+
+    @GetMapping(ALLOCATION_QUEUE_PATH)
+    public ResponseEntity<OfflineCashAllocationQueue.Page> pendingAllocations(Authentication actor,
+            @RequestParam(required = false) String branchId, @RequestParam(defaultValue = "25") String limit,
+            @RequestParam(required = false) String afterRequestedAt,
+            @RequestParam(required = false) String afterRequestId) {
+        if (!limit.matches("[1-9][0-9]?|100") || (afterRequestedAt == null) != (afterRequestId == null)) {
+            throw invalid();
+        }
+        UUID branch = uuid(branchId);
+        OfflineCashAllocationQueue.Cursor after = null;
+        if (afterRequestedAt != null) {
+            try {
+                OffsetDateTime timestamp = OffsetDateTime.parse(afterRequestedAt);
+                if (timestamp.getYear() < 1 || timestamp.getYear() > 9999 || timestamp.getNano() % 1000 != 0) {
+                    throw invalid();
+                }
+                after = new OfflineCashAllocationQueue.Cursor(timestamp, uuid(afterRequestId));
+            } catch (DateTimeParseException malformed) {
+                throw invalid();
+            }
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(allocationQueue.read(actor, branch, Integer.parseInt(limit), after));
     }
 
     @PostMapping(path = PATH, consumes = "application/json")

@@ -1,5 +1,6 @@
 package com.etutor;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -337,9 +338,32 @@ final class AdmissionEnrollmentProbe {
         String firstApproval = approval + pending.required("requestId").asText() + "/approval";
         String secondApproval = approval + secondPending.required("requestId").asText() + "/approval";
         var approvalBody = Map.of("branchId", branch);
+        String queue = base + "v1/finance/offline-collections/allocation-requests?branchId=" + branch;
+        readQueue(401, client, queue, null);
+        readQueue(403, client, queue, checkerToken);
         assertStatus(403, client, base, firstApproval, checkerToken, "first-allocation-approval", approvalBody);
         admin.update("INSERT INTO iam.role_permission VALUES (?,?,'finance.offline_collection.approve_allocation')",
             tenant, checkerRole);
+        readQueue(404, client, queue, otherTenant);
+        assertTrue(readQueue(200, client, queue, maker).required("items").isEmpty(), "Maker cannot review own requests");
+        var reviewerQueue = base + "v1/finance/offline-collections/allocation-requests?branchId=";
+        readQueue(404, client, reviewerQueue + UUID.randomUUID(), checkerToken);
+        assertTrue(readQueue(200, client, reviewerQueue + wrongBranch, checkerToken).required("items").isEmpty());
+        readQueue(400, client, queue + "&limit=101", checkerToken);
+        readQueue(400, client, queue + "&afterRequestId=" + UUID.randomUUID(), checkerToken);
+        var firstPage = readQueue(200, client, queue + "&limit=1", checkerToken);
+        assertEquals(1, firstPage.required("items").size());
+        var firstItem = firstPage.required("items").get(0);
+        assertEquals(pending.required("requestId"), firstItem.required("requestId"));
+        assertEquals("125.2500", firstItem.required("amount").asText());
+        assertEquals("2029-02-02", firstItem.required("effectiveOn").asText());
+        var cursor = firstPage.required("nextCursor");
+        var secondPage = readQueue(200, client, queue + "&limit=1&afterRequestedAt="
+            + java.net.URLEncoder.encode(cursor.required("requestedAt").asText(), java.nio.charset.StandardCharsets.UTF_8)
+            + "&afterRequestId=" + cursor.required("requestId").asText(), checkerToken);
+        assertEquals(1, secondPage.required("items").size());
+        assertEquals(secondPending.required("requestId"), secondPage.required("items").get(0).required("requestId"));
+        assertTrue(secondPage.required("nextCursor").isNull());
         assertStatus(403, client, base, firstApproval, maker, "first-allocation-approval", approvalBody);
         assertStatus(404, client, base, firstApproval, otherTenant, "first-allocation-approval", approvalBody);
         assertStatus(404, client, base, firstApproval, checkerToken, "first-allocation-approval", Map.of("branchId", wrongBranch));
@@ -405,6 +429,9 @@ final class AdmissionEnrollmentProbe {
         String winningPath = firstWon ? firstApproval : secondApproval;
         String winningKey = firstWon ? "first-allocation-approval" : "second-allocation-approval";
         var posted = JSON.readTree((firstWon ? firstResult : secondResult).body());
+        var remaining = readQueue(200, client, queue, checkerToken).required("items");
+        assertEquals(1, remaining.size());
+        assertEquals((firstWon ? secondPending : pending).required("requestId"), remaining.get(0).required("requestId"));
         assertEquals(posted, assertStatus(200, client, base, winningPath, checkerToken, winningKey, approvalBody));
         assertStatus(409, client, base, winningPath, checkerToken, "repeat-approved-allocation", approvalBody);
 
@@ -429,6 +456,19 @@ final class AdmissionEnrollmentProbe {
             Integer.class, tenant, payment));
         assertEquals(1, admin.queryForObject("SELECT count(*) FROM finance.receipt WHERE tenant_id=? AND payment_id=?",
             Integer.class, tenant, payment));
+    }
+
+    private static JsonNode readQueue(int status, HttpClient client, String url, String bearer) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).GET();
+        if (bearer != null) {
+            request.header("Authorization", "Bearer " + bearer);
+        }
+        var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(status, response.statusCode(), response::body);
+        if (status == 200) {
+            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
+        }
+        return JSON.readTree(response.body());
     }
 
     private static HttpRequest allocationApproval(String base, String action, String bearer, String key, Map<String, ?> body)
