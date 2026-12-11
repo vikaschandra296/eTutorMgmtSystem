@@ -26,39 +26,9 @@ final class OnboardingProbe {
             String inviteeOtherTenant, RSASSASigner signer) throws Exception {
         var source = new DriverManagerDataSource(url, user, password);
         var admin = new JdbcTemplate(source);
-        admin.execute("""
-            GRANT EXECUTE ON FUNCTION finance.request_offline_cash_allocation(uuid,uuid,uuid,uuid,numeric,date),
-                finance.approve_offline_cash_allocation(uuid,uuid,uuid) TO
-            """ + role);
-        admin.execute("""
-            GRANT EXECUTE ON FUNCTION finance.pending_offline_cash_allocations(text,text,uuid,timestamptz,uuid,integer) TO
-            """ + role);
-        admin.execute("GRANT EXECUTE ON FUNCTION finance.approve_offline_cash(uuid,uuid,uuid,date) TO " + role);
-        admin.execute("GRANT EXECUTE ON FUNCTION finance.record_offline_cash(uuid,uuid,uuid,text,numeric) TO " + role);
-        admin.execute("GRANT EXECUTE ON FUNCTION finance.initialize_enrollment_fees(uuid,uuid,uuid,bigint,uuid) TO " + role);
-        admin.execute("GRANT EXECUTE ON FUNCTION admission.transition_application(uuid,uuid,uuid,bigint,text) TO " + role);
-        admin.execute("""
-            GRANT EXECUTE ON FUNCTION admission.reserve_application_seat(uuid,uuid,uuid,bigint),
-                admission.enroll_approved_application(uuid,uuid,uuid,bigint,text,date) TO
-            """ + role);
-        admin.execute("GRANT USAGE ON SCHEMA platform, admission, finance TO " + role);
-        admin.execute("""
-            GRANT INSERT (tenant_id,id,branch_id,group_id,application_no,applicant_name,status)
-            ON admission.application TO
-            """ + role);
-        admin.execute("""
-            GRANT EXECUTE ON FUNCTION platform.active_runtime_tenant(),
-            platform.request_tenant_provisioning(text,text,text,bytea,text,text), platform.activate_tenant(text,text,uuid),
-            platform.bootstrap_first_administrator(text,text,uuid,text) TO
-            """ + role);
-        admin.execute("GRANT EXECUTE ON FUNCTION iam.accept_admin_invitation(uuid,text,text,text), "
-            + "iam.reissue_expired_admin_invitation(uuid) TO " + role);
         admin.execute("CREATE ROLE etutor_ci_invitation_dispatch NOLOGIN");
         admin.execute("GRANT USAGE ON SCHEMA iam TO etutor_ci_invitation_dispatch");
         admin.execute("GRANT EXECUTE ON FUNCTION iam.pending_admin_invitation_email(uuid) TO etutor_ci_invitation_dispatch");
-        admin.execute("GRANT INSERT ON iam.admin_invitation, academic.academic_year, academic.program, academic.learning_group TO " + role);
-        admin.execute("GRANT INSERT (tenant_id, membership_id, branch_id) ON iam.branch_grant TO " + role);
-        admin.execute("GRANT SELECT (tenant_id,id) ON academic.academic_year, academic.program TO " + role);
         UUID member = admin.queryForObject("SELECT id FROM iam.membership WHERE tenant_id=? AND issuer=? AND subject=?",
             UUID.class, tenant, ISSUER, SUBJECT);
         UUID memberRole = admin.queryForObject("SELECT role_id FROM iam.membership_role WHERE tenant_id=? AND membership_id=?",
