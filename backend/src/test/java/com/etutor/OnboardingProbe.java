@@ -25,7 +25,11 @@ final class OnboardingProbe {
             String patchBase, String jwt, String otherTenant, String invitee, String wrongEmail,
             String inviteeOtherTenant, RSASSASigner signer) throws Exception {
         var admin = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
-        admin.execute("GRANT USAGE ON SCHEMA platform TO " + role);
+        admin.execute("GRANT USAGE ON SCHEMA platform, admission TO " + role);
+        admin.execute("""
+            GRANT INSERT (tenant_id,id,branch_id,group_id,application_no,applicant_name,status)
+            ON admission.application TO
+            """ + role);
         admin.execute("""
             GRANT EXECUTE ON FUNCTION platform.active_runtime_tenant(),
             platform.request_tenant_provisioning(text,text,text,bytea,text,text), platform.activate_tenant(text,text,uuid),
@@ -44,7 +48,7 @@ final class OnboardingProbe {
         UUID memberRole = admin.queryForObject("SELECT role_id FROM iam.membership_role WHERE tenant_id=? AND membership_id=?",
             UUID.class, tenant, member);
         for (String permission : new String[]{"iam.admin.invite", "institution.branch.create", "academic.year.create",
-                "academic.program.create", "academic.group.create"}) {
+                "academic.program.create", "academic.group.create", "admission.application.create"}) {
             admin.update("INSERT INTO iam.role_permission VALUES (?,?,?)", tenant, memberRole, permission);
         }
         // The capacity probe revokes this grant to check replay authorization.
@@ -239,10 +243,41 @@ final class OnboardingProbe {
         assertEquals(11, assertStatus(200, client, base, "PATCH", capacity, firstAdmin, "first-capacity", patch)
             .required("capacity").intValue());
 
+        String applications = "v1/admissions/applications";
+        String groupId = group.required("id").asText();
+        var applicationInput = Map.of("branchId", branch, "groupId", groupId,
+            "applicationNo", "APP-FIRST", "applicantName", "Synthetic applicant");
+        assertStatus(401, client, base, applications, null, "application", applicationInput);
+        assertStatus(403, client, base, applications, firstAdmin, "application", applicationInput);
+        admin.update("""
+            INSERT INTO iam.role_permission (tenant_id, role_id, permission_code)
+            SELECT tenant_id,id,'admission.application.create'
+            FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(404, client, base, applications, otherTenantAdmin, "application", applicationInput);
+        assertStatus(404, client, base, applications, firstAdmin, "missing-group",
+            Map.of("branchId", branch, "groupId", UUID.randomUUID(),
+                   "applicationNo", "MISSING", "applicantName", "Synthetic applicant"));
+        assertStatus(400, client, base, applications, firstAdmin, "bad-name",
+            Map.of("branchId", branch, "groupId", groupId, "applicationNo", "BAD", "applicantName", " "));
+        var application = create(201, client, base, applications, firstAdmin, "application", applicationInput);
+        assertEquals("APP-FIRST", application.required("applicationNo").asText());
+        assertEquals("DRAFT", application.required("status").asText());
+        assertEquals(0, application.required("version").longValue());
+        assertFalse(application.has("applicantName"));
+        assertStatus(409, client, base, applications, firstAdmin, "duplicate-number", applicationInput);
+        assertStatus(409, client, base, applications, firstAdmin, "application",
+            Map.of("branchId", branch, "groupId", groupId, "applicationNo", "CHANGED", "applicantName", "Synthetic applicant"));
+        assertEquals(1, admin.queryForObject("SELECT count(*) FROM admission.application WHERE tenant_id=?",
+            Integer.class, tenant));
+        assertEquals(0, admin.queryForObject("SELECT count(*) FROM admission.seat_reservation WHERE tenant_id=?",
+            Integer.class, tenant));
+
         admin.update("DELETE FROM iam.branch_grant WHERE tenant_id=? AND membership_id=? AND branch_id=?",
             tenant, membership, branch);
         assertEquals(first, assertStatus(201, client, base, path, firstAdmin, "first-branch", input));
         assertStatus(404, client, base, "PATCH", capacity, firstAdmin, "first-capacity", patch);
+        assertStatus(404, client, base, applications, firstAdmin, "application", applicationInput);
         assertEquals(0, admin.queryForObject("SELECT count(*) FROM iam.branch_grant WHERE branch_id=?",
             Integer.class, branch));
     }
