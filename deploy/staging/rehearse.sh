@@ -39,19 +39,29 @@ chmod a+r "$ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE"
 "${compose[@]}" config --quiet
 "${compose[@]}" up -d --wait db
 database="$("${compose[@]}" ps -q db)"
-docker run --rm --network "container:$database" \
+cache_mount=()
+if [[ -n ${ETUTOR_REHEARSAL_MAVEN_REPOSITORY:-} ]]; then
+    mkdir -p "$ETUTOR_REHEARSAL_MAVEN_REPOSITORY"
+    cache_mount=(--mount "type=bind,source=$ETUTOR_REHEARSAL_MAVEN_REPOSITORY,target=/maven-repository")
+fi
+docker run --rm --network "container:$database" --entrypoint bash \
+    --user "$(id -u):$(id -g)" "${cache_mount[@]}" \
     --mount "type=bind,source=$repo_root/backend/pom.xml,target=/source/pom.xml,readonly" \
     --mount "type=bind,source=$repo_root/backend/src,target=/source/src,readonly" \
     --mount "type=bind,source=$repo_root/docs/04-database/DB_MIGRATIONS,target=/migrations,readonly" \
     --mount "type=bind,source=$ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE,target=/run/secrets/db-password,readonly" \
-    maven:3.9.12-eclipse-temurin-21 bash -euc '
+    maven:3.9.12-eclipse-temurin-21 -euc '
         export ETUTOR_MIGRATION_TEST_URL=jdbc:postgresql://localhost:5432/etutor_staging
         export ETUTOR_MIGRATION_TEST_USER=migration_admin
         export ETUTOR_MIGRATION_TEST_PASSWORD="$(cat /run/secrets/db-password)"
         export ETUTOR_MIGRATION_TEST_LOCATION=/migrations
-        mkdir /work
-        cp -R /source/. /work/
-        mvn -B -ntp -f /work/pom.xml -Dtest=FlywayMigrationIT -Dsurefire.failIfNoSpecifiedTests=true test
+        work="$(mktemp -d)"
+        export MAVEN_OPTS="-Duser.home=$work"
+        cp -R /source/. "$work/"
+        repository=/maven-repository
+        if [[ ! -d "$repository" ]]; then repository="$work/maven-repository"; fi
+        mvn -B -ntp -Dmaven.repo.local="$repository" -f "$work/pom.xml" \
+            -Dtest=FlywayMigrationIT -Dsurefire.failIfNoSpecifiedTests=true test
     '
 
 snapshot() {

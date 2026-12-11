@@ -19,11 +19,19 @@ jobs:
         postgres: ['16', '18']
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
       - name: Rehearse onboarding, admission and cash allocation
         shell: bash
         env:
           POSTGRES_MAJOR: ${{ matrix.postgres }}
-        run: bash deploy/staging/rehearse.sh "$POSTGRES_MAJOR"
+        run: |
+          export ETUTOR_REHEARSAL_MAVEN_REPOSITORY="$HOME/.m2/repository"
+          bash deploy/staging/rehearse.sh "$POSTGRES_MAJOR"
       - name: Summarize disposable staging acceptance
         if: success()
         run: |
