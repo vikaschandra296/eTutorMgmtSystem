@@ -1,0 +1,26 @@
+# eTutor staging UI
+
+This loopback UI uses the existing staging backend and Keycloak device client. Run it in Ubuntu on the Windows staging laptop with Node.js 22 or later and the staging stack already running.
+
+```bash
+cd ~/eTutorMgmtSystem
+NODE_EXTRA_CA_CERTS="$HOME/.local/share/etutor-staging/tls/ca.crt" node ui/staging/server.mjs
+```
+
+Open http://127.0.0.1:18081 in the Windows browser. The gateway defaults to the staging API on port 18080 and Keycloak at `https://localhost:8443/realms/etutor-staging`. You can override them with `ETUTOR_STAGING_API_PORT` and `ETUTOR_STAGING_JWT_ISSUER`. Keep the gateway on local loopback.
+
+## Browser acceptance
+
+Prepare a synthetic branch and learning group with an available seat, a published synthetic fee structure, authorized staging users with the staging tenant claim, and the branch accounting mappings. Save the branch, group, and fee structure IDs for the walkthrough. The existing staging API accepts record IDs. It currently provides an allocation queue and requires an external lookup for the fee demand ID.
+
+For each role, select **Start Keycloak sign-in**, open the new device URL in a private window, complete Keycloak sign-in with the specified test user, then select **Finish sign-in** in the UI. Close all windows in the private session between users so Keycloak starts a new sign-in. The gateway stores the access token in memory and discards it on UI sign-out or expiry.
+
+1. **Admissions administrator** (`staging-owner`). Create a draft with a unique application number and synthetic applicant. Submit, start review, approve, reserve a seat, enroll using a new student number, and initialize fees. Verify `ENROLLED` and save the fee account ID. Use the staging fee demand query to obtain the demand ID and amount for this account.
+2. **Cashier** (`staging-cashier`). Record the demand amount using the fee account ID and a unique cash reference. Verify `PENDING` and pass the payment ID to the approver.
+3. **Approver** (`staging-approver`). Approve that collection with the branch ID and effective date. Verify `SETTLED` and the receipt number.
+4. **Cashier**. Request allocation to the fee demand using the same payment ID and demand amount. Verify `PENDING`.
+5. **Approver**. Load the branch allocation queue, approve the matching request, verify `POSTED` and the journal ID, then confirm the request leaves the queue.
+6. Verify the journal balances and the demand has zero remaining in the staging database. The current API does not expose the fee balance.
+7. Check the backend's separation of duties independently from the UI. The cashier should receive a forbidden response on approval and the approver should be unable to approve a payment they recorded themselves. Use disposable synthetic records for negative checks.
+
+The UI gives inline errors and reuses a command's idempotency key when retrying unchanged input within the form. Open a separate UI tab to work on another application without replacing the current one.
