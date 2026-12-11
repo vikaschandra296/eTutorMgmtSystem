@@ -172,6 +172,50 @@ final class AdmissionEnrollmentProbe {
               AND event_type='StudentEnrolled' AND aggregate_version=5
               AND payload->>'feeAccountId'=?
             """, Integer.class, tenant, application, feeAccount.toString()));
+        verifyOfflineCollection(admin, client, base, firstAdmin, otherTenant, tenant, branch, wrongBranch, feeAccount);
+    }
+
+    private static void verifyOfflineCollection(JdbcTemplate admin, HttpClient client, String base, String firstAdmin,
+            String otherTenant, UUID tenant, UUID branch, UUID wrongBranch, UUID account) throws Exception {
+        String action = "v1/finance/offline-collections";
+        var payment = Map.of("branchId", branch, "feeAccountId", account, "cashReference", "CASH-001", "amount", "125.25");
+        assertStatus(401, client, base, action, null, "cash", payment);
+        assertStatus(403, client, base, action, firstAdmin, "cash", payment);
+        admin.update("""
+            INSERT INTO iam.role_permission (tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'finance.offline_collection.record'
+            FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(404, client, base, action, otherTenant, "cash", payment);
+        assertStatus(404, client, base, action, firstAdmin, "cash",
+            Map.of("branchId", wrongBranch, "feeAccountId", account, "cashReference", "CASH-001", "amount", "125.25"));
+        assertStatus(400, client, base, action, firstAdmin, "cash",
+            Map.of("branchId", branch, "feeAccountId", account, "cashReference", "CASH-001", "amount", "125.25001"));
+
+        var pending = create(202, client, base, action, firstAdmin, "cash", payment);
+        UUID paymentId = UUID.fromString(pending.required("paymentId").asText());
+        assertEquals(account.toString(), pending.required("feeAccountId").asText());
+        assertEquals("PENDING", pending.required("status").asText());
+        assertEquals("INR", pending.required("currency").asText());
+        assertEquals("125.2500", pending.required("amount").asText());
+        assertEquals(pending, assertStatus(202, client, base, action, firstAdmin, "cash",
+            Map.of("branchId", branch, "feeAccountId", account, "cashReference", "CASH-001", "amount", "125.2500")));
+        assertStatus(409, client, base, action, firstAdmin, "cash",
+            Map.of("branchId", branch, "feeAccountId", account, "cashReference", "CASH-001", "amount", "126"));
+        assertStatus(409, client, base, action, firstAdmin, "new-key", payment);
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM finance.payment p JOIN finance.offline_collection c
+              ON c.tenant_id=p.tenant_id AND c.payment_id=p.id
+            JOIN iam.membership m ON m.tenant_id=c.tenant_id AND m.id=c.recorded_by
+            WHERE p.tenant_id=? AND p.id=? AND p.account_id=? AND p.status='PENDING'
+              AND p.amount=125.2500 AND p.currency='INR' AND c.branch_id=? AND m.subject='invited-administrator'
+            """, Integer.class, tenant, paymentId, account, branch));
+        assertEquals(0, admin.queryForObject("""
+            SELECT count(*) FROM finance.receipt WHERE tenant_id=? AND payment_id=?
+            """, Integer.class, tenant, paymentId));
+        assertEquals(0, admin.queryForObject("""
+            SELECT count(*) FROM finance.allocation WHERE tenant_id=? AND payment_id=?
+            """, Integer.class, tenant, paymentId));
     }
 
     private static String path(UUID application, String action) {

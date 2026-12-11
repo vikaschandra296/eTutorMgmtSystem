@@ -26,6 +26,7 @@ final class OnboardingProbe {
             String inviteeOtherTenant, RSASSASigner signer) throws Exception {
         var source = new DriverManagerDataSource(url, user, password);
         var admin = new JdbcTemplate(source);
+        admin.execute("GRANT EXECUTE ON FUNCTION finance.record_offline_cash(uuid,uuid,uuid,text,numeric) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION finance.initialize_enrollment_fees(uuid,uuid,uuid,bigint,uuid) TO " + role);
         admin.execute("GRANT EXECUTE ON FUNCTION admission.transition_application(uuid,uuid,uuid,bigint,text) TO " + role);
         admin.execute("""
@@ -57,7 +58,7 @@ final class OnboardingProbe {
         for (String permission : new String[]{"iam.admin.invite", "institution.branch.create", "academic.year.create",
                 "academic.program.create", "academic.group.create", "admission.application.create", "admission.application.submit",
                 "admission.application.review", "admission.application.approve",
-                "admission.application.reserve", "admission.application.enroll", "finance.enrollment.initialize"}) {
+                "admission.application.reserve", "admission.application.enroll", "finance.enrollment.initialize", "finance.offline_collection.record"}) {
             admin.update("INSERT INTO iam.role_permission VALUES (?,?,?)", tenant, memberRole, permission);
         }
         // The capacity probe revokes this grant to check replay authorization.
