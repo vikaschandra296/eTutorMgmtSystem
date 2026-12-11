@@ -22,3 +22,36 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
       - run: mvn -B -ntp -f backend/pom.xml verify
+      - name: Build and smoke-test the backend image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="etutor-backend:$GITHUB_SHA"
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" backend
+          test "$(docker run --rm --entrypoint id "$image" -u)" = 10001
+          container="$(docker run --detach --read-only --tmpfs /tmp:rw,nosuid,nodev \
+            --cap-drop ALL --security-opt no-new-privileges --publish 127.0.0.1::8080 "$image")"
+          trap 'docker rm --force "$container" >/dev/null' EXIT
+          port="$(docker port "$container" 8080/tcp)"
+          if ! curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 \
+              "http://$port/actuator/health" | jq --exit-status '.status == "UP"'; then
+            docker logs "$container" >&2
+            exit 1
+          fi
+      - name: Archive the verified integration image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/integration/product-foundation'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir image-artifact
+          docker image save "etutor-backend:$GITHUB_SHA" | gzip -n > image-artifact/etutor-backend.tar.gz
+          cd image-artifact
+          sha256sum etutor-backend.tar.gz > SHA256SUMS
+      - name: Upload the integration image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/integration/product-foundation'
+        uses: actions/upload-artifact@v6
+        with:
+          name: etutor-backend-${{ github.sha }}
+          path: image-artifact/
+          if-no-files-found: error
+          compression-level: 0
