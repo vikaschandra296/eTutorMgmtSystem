@@ -83,6 +83,8 @@ final class InvitationEmailRelayProbe {
             UPDATE integration.outbox SET invitation_next_attempt_at=clock_timestamp()-interval '1 second'
             WHERE tenant_id=? AND event_id=?
             """, tenant, abandoned);
+        assertEquals(false, transaction.execute(status -> runtime.queryForObject(
+            "SELECT integration.finish_invitation_email(?,?,?,'SKIPPED')", Boolean.class, tenant, abandoned, oldToken)));
         UUID newToken = transaction.execute(status -> runtime.queryForObject(
             "SELECT claim_token FROM integration.claim_invitation_email()", UUID.class));
         assertNotNull(newToken);

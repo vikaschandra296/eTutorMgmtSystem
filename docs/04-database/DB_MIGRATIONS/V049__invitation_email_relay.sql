@@ -103,7 +103,8 @@ BEGIN
             ELSE NULL END
     WHERE o.tenant_id = target_tenant AND o.event_id = target_event
       AND o.event_type = 'AdminInvitationDeliveryRequested' AND o.schema_version = 1
-      AND o.invitation_claim_token = token AND o.invitation_delivery_state IS NULL;
+      AND o.invitation_claim_token = token AND o.invitation_delivery_state IS NULL
+      AND o.invitation_next_attempt_at > clock_timestamp();
     RETURN FOUND;
 END;
 $$;
