@@ -35,7 +35,8 @@ public class ApiSecurityConfiguration {
             "/v1/institution/branches",
             "/v1/academic/academic-years", "/v1/academic/programs", "/v1/academic/learning-groups",
             "/v1/admissions/applications", "/v1/admissions/applications/{applicationId}/submission",
-            "/v1/admissions/applications/{applicationId}/review", "/v1/admissions/applications/{applicationId}/approval")
+            "/v1/admissions/applications/{applicationId}/review", "/v1/admissions/applications/{applicationId}/approval",
+            "/v1/admissions/applications/{applicationId}/seat-reservation", "/v1/admissions/applications/{applicationId}/enrollment")
             .map(path -> paths.matcher(HttpMethod.POST, path)).toArray(RequestMatcher[]::new);
         if (capacityEnabled) {
             http.csrf(csrf -> csrf.ignoringRequestMatchers(capacityPatch).ignoringRequestMatchers(onboarding));

@@ -24,8 +24,13 @@ final class OnboardingProbe {
     static void run(String url, String user, String password, String role, UUID tenant, UUID branch,
             String patchBase, String jwt, String otherTenant, String invitee, String wrongEmail,
             String inviteeOtherTenant, RSASSASigner signer) throws Exception {
-        var admin = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+        var source = new DriverManagerDataSource(url, user, password);
+        var admin = new JdbcTemplate(source);
         admin.execute("GRANT EXECUTE ON FUNCTION admission.transition_application(uuid,uuid,uuid,bigint,text) TO " + role);
+        admin.execute("""
+            GRANT EXECUTE ON FUNCTION admission.reserve_application_seat(uuid,uuid,uuid,bigint),
+                admission.enroll_approved_application(uuid,uuid,uuid,bigint,text,date) TO
+            """ + role);
         admin.execute("GRANT USAGE ON SCHEMA platform, admission TO " + role);
         admin.execute("""
             GRANT INSERT (tenant_id,id,branch_id,group_id,application_no,applicant_name,status)
@@ -50,7 +55,8 @@ final class OnboardingProbe {
             UUID.class, tenant, member);
         for (String permission : new String[]{"iam.admin.invite", "institution.branch.create", "academic.year.create",
                 "academic.program.create", "academic.group.create", "admission.application.create", "admission.application.submit",
-                "admission.application.review", "admission.application.approve"}) {
+                "admission.application.review", "admission.application.approve",
+                "admission.application.reserve", "admission.application.enroll"}) {
             admin.update("INSERT INTO iam.role_permission VALUES (?,?,?)", tenant, memberRole, permission);
         }
         // The capacity probe revokes this grant to check replay authorization.
@@ -113,7 +119,7 @@ final class OnboardingProbe {
             assertNull(dispatchAddress(url, user, password, provisioned, replacementBootstrapId));
             assertEquals("ACCEPTED", firstMembership.required("status").asText());
             assertEquals(bootstrapped, assertStatus(202, client, base, bootstrap, jwt, "bootstrap", firstAdmin));
-            verifyBranchCreatorAccess(admin, role, client, base, firstAdminToken, jwt, provisioned,
+            verifyBranchCreatorAccess(admin, source, role, client, base, firstAdminToken, jwt, provisioned,
                 UUID.fromString(firstMembership.required("membershipId").asText()));
             admin.update("UPDATE platform.tenant SET status='SUSPENDED' WHERE id=?", provisioned);
             assertStatus(409, client, base, activation, jwt, "activation", Map.of());
@@ -206,7 +212,7 @@ final class OnboardingProbe {
         }
     }
 
-    private static void verifyBranchCreatorAccess(JdbcTemplate admin, String role, HttpClient client,
+    private static void verifyBranchCreatorAccess(JdbcTemplate admin, DriverManagerDataSource source, String role, HttpClient client,
             String base, String firstAdmin, String otherTenantAdmin, UUID tenant, UUID membership) throws Exception {
         String path = "v1/institution/branches";
         var input = Map.of("code", "FIRST", "name", "First Branch");
@@ -277,6 +283,8 @@ final class OnboardingProbe {
         assertEquals(0, admin.queryForObject("SELECT count(*) FROM admission.seat_reservation WHERE tenant_id=?",
             Integer.class, tenant));
 
+        AdmissionEnrollmentProbe.verify(admin, source, role, client, base, firstAdmin, otherTenantAdmin,
+            tenant, branch, UUID.fromString(groupId), applicationId);
         admin.update("DELETE FROM iam.branch_grant WHERE tenant_id=? AND membership_id=? AND branch_id=?",
             tenant, membership, branch);
         assertEquals(first, assertStatus(201, client, base, path, firstAdmin, "first-branch", input));
@@ -370,19 +378,19 @@ final class OnboardingProbe {
         }
     }
 
-    private static JsonNode create(int status, HttpClient client, String base, String path, String jwt, String key,
+    static JsonNode create(int status, HttpClient client, String base, String path, String jwt, String key,
             Map<String, ?> input) throws Exception {
         var original = assertStatus(status, client, base, path, jwt, key, input);
         assertEquals(original, assertStatus(status, client, base, path, jwt, key, input), "Replay must preserve the response");
         return original;
     }
 
-    private static JsonNode assertStatus(int status, HttpClient client, String base, String path, String jwt,
+    static JsonNode assertStatus(int status, HttpClient client, String base, String path, String jwt,
             String key, Map<String, ?> input) throws Exception {
         return assertStatus(status, client, base, "POST", path, jwt, key, input);
     }
 
-    private static JsonNode assertStatus(int status, HttpClient client, String base, String method, String path,
+    static JsonNode assertStatus(int status, HttpClient client, String base, String method, String path,
             String jwt, String key, Map<String, ?> input) throws Exception {
         var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(25))
             .header("Content-Type", "application/json").header("Idempotency-Key", key)

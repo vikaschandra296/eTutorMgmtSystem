@@ -20,3 +20,5 @@ At-least-once delivery: outbox in same transaction, consumer inbox unique event 
 `AdminInvitationDeliveryRequested` v1 carries only `invitationId` in its payload. The event ID is also the invitation ID. Resolve the current recipient immediately before sending, and acknowledge stale events without submitting them to the provider.
 
 `AdmissionApproved` v1 carries `applicationId`, `branchId` and `groupId`. The aggregate version is the application's committed version. The approval transaction records the event for the admission saga.
+
+`EnrollmentFeeInitializationRequested` v1 carries `applicationId`, `branchId`, `groupId` and `enrollmentId`. The enrollment command records it atomically with the application status change. The application remains `ENROLLING` until fee initialization is acknowledged.

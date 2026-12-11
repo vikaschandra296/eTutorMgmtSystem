@@ -200,7 +200,7 @@ final class TenantJpaJdbcTransactionProbe {
                     "ETUTOR_RUNTIME_DB_URL=" + url,
                     "ETUTOR_RUNTIME_DB_USER=" + ROLE,
                     "ETUTOR_RUNTIME_DB_PASSWORD=" + runtimePassword,
-                    "ETUTOR_RUNTIME_DB_MAX_POOL=1")
+                    "ETUTOR_RUNTIME_DB_MAX_POOL=2")
                 .run()) {
             verifyCapacityRead((WebServerApplicationContext) context, branchId,
                 token(new RSASSASigner(trusted.getPrivate()), b, AUDIENCE),
