@@ -6,12 +6,15 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -251,8 +254,7 @@ final class AdmissionEnrollmentProbe {
             INSERT INTO finance.ledger_account VALUES (?,?,'CASH','Cash','ASSET','INR'),
                 (?,?,'UNAPPLIED','Unapplied collections','LIABILITY','INR')
             """, tenant, cash, tenant, liabilities);
-        admin.update("INSERT INTO finance.offline_cash_posting_config VALUES (?,?,'INR',?,?)",
-            tenant, branch, cash, liabilities);
+        applyLedgerMapping(admin, tenant, branch, "UNAPPLIED", List.of());
 
         // A late failure must roll back settlement, both journal lines, the receipt counter and the retry record.
         admin.execute("REVOKE INSERT (tenant_id,id,payment_id,receipt_no) ON finance.receipt FROM etutor_offline_cash_poster");
@@ -376,13 +378,31 @@ final class AdmissionEnrollmentProbe {
             INSERT INTO finance.ledger_account VALUES (?,?,'TUITION','Tuition','REVENUE','INR'),
                 (?,?,'NEW-UNAPPLIED','New unapplied collections','LIABILITY','INR')
             """, tenant, revenue, tenant, newLiability);
-        admin.update("""
-            INSERT INTO finance.offline_cash_allocation_config
-            SELECT tenant_id,?,id,'INR',? FROM finance.fee_head WHERE tenant_id=? AND code='TUITION'
-            """, branch, newLiability, tenant);
+        admin.update("INSERT INTO finance.fee_head VALUES (?,?,'DEPOSIT','Deposit','DEPOSIT')", tenant, UUID.randomUUID());
+        UUID deposit = UUID.randomUUID();
+        admin.update("INSERT INTO finance.ledger_account VALUES (?,?,'DEPOSITS','Deposits','LIABILITY','INR')", tenant, deposit);
+        var tuitionMapping = Map.of("feeHeadCode", "TUITION", "ledgerAccountCode", "TUITION");
+        var depositMapping = Map.of("feeHeadCode", "DEPOSIT", "ledgerAccountCode", "DEPOSITS");
+        var invalidDeposit = Map.of("feeHeadCode", "DEPOSIT", "ledgerAccountCode", "UNAPPLIED");
+        assertEquals("22023", assertThrows(SQLException.class,
+            () -> applyLedgerMapping(admin, tenant, wrongBranch, "UNAPPLIED", List.of(tuitionMapping, invalidDeposit))).getSQLState());
+        assertEquals(0, admin.queryForObject("""
+            SELECT count(*) FROM finance.offline_cash_posting_config WHERE tenant_id=? AND branch_id=?
+            """, Integer.class, tenant, wrongBranch));
+        assertEquals(0, admin.queryForObject("""
+            SELECT count(*) FROM finance.offline_cash_allocation_config WHERE tenant_id=? AND branch_id=?
+            """, Integer.class, tenant, wrongBranch));
         assertStatus(409, client, base, firstApproval, checkerToken, "first-allocation-approval", approvalBody);
-        admin.update("UPDATE finance.offline_cash_allocation_config SET ledger_account_id=? WHERE tenant_id=? AND branch_id=?",
-            revenue, tenant, branch);
+        assertEquals("23505", assertThrows(SQLException.class,
+            () -> applyLedgerMapping(admin, tenant, branch, "NEW-UNAPPLIED", List.of(tuitionMapping))).getSQLState());
+        applyLedgerMapping(admin, tenant, branch, "UNAPPLIED", List.of(tuitionMapping, depositMapping));
+        applyLedgerMapping(admin, tenant, branch, "UNAPPLIED", List.of(tuitionMapping, depositMapping));
+        assertEquals(2, admin.queryForObject("""
+            SELECT count(*) FROM finance.offline_cash_allocation_config WHERE tenant_id=? AND branch_id=?
+              AND ledger_account_id IN (?,?)
+            """, Integer.class, tenant, branch, revenue, deposit));
+
+        // Existing payments must retain their original liability even after a separately authorized rotation.
         admin.update("UPDATE finance.offline_cash_posting_config SET unapplied_account_id=? WHERE tenant_id=? AND branch_id=?",
             newLiability, tenant, branch);
 
@@ -456,6 +476,23 @@ final class AdmissionEnrollmentProbe {
             Integer.class, tenant, payment));
         assertEquals(1, admin.queryForObject("SELECT count(*) FROM finance.receipt WHERE tenant_id=? AND payment_id=?",
             Integer.class, tenant, payment));
+    }
+
+    private static void applyLedgerMapping(JdbcTemplate admin, UUID tenant, UUID branch, String unapplied,
+            List<Map<String, String>> allocations) throws Exception {
+        var slug = admin.queryForObject("SELECT slug FROM platform.tenant WHERE id=?", String.class, tenant);
+        var branchCode = admin.queryForObject("SELECT code FROM institution.branch WHERE tenant_id=? AND id=?",
+            String.class, tenant, branch);
+        var mapping = Map.of("tenantSlug", slug, "branchCode", branchCode, "currency", "INR",
+            "cashAccountCode", "CASH", "unappliedAccountCode", unapplied, "allocations", allocations);
+        var resource = new ClassPathResource("db/finance/offline-cash-ledger.sql");
+        try (var connection = java.util.Objects.requireNonNull(admin.getDataSource()).getConnection();
+             var settings = connection.prepareStatement("SELECT set_config('etutor.offline_cash_ledger', ?, false)");
+             var action = connection.createStatement()) {
+            settings.setString(1, JSON.writeValueAsString(mapping));
+            settings.execute();
+            action.execute(resource.getContentAsString(StandardCharsets.UTF_8));
+        }
     }
 
     private static JsonNode readQueue(int status, HttpClient client, String url, String bearer) throws Exception {
