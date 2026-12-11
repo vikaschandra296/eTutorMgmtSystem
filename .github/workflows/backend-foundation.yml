@@ -11,7 +11,16 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    name: Build backend (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -24,10 +33,13 @@ jobs:
       - run: mvn -B -ntp -f backend/pom.xml verify
       - name: Build and smoke-test the backend image
         shell: bash
+        env:
+          IMAGE_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           image="etutor-backend:$GITHUB_SHA"
           docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" backend
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$IMAGE_ARCH"
           test "$(docker run --rm --entrypoint id "$image" -u)" = 10001
           container="$(docker run --detach --read-only --tmpfs /tmp:rw,nosuid,nodev \
             --cap-drop ALL --security-opt no-new-privileges --publish 127.0.0.1::8080 "$image")"
@@ -51,7 +63,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/integration/product-foundation'
         uses: actions/upload-artifact@v6
         with:
-          name: etutor-backend-${{ github.sha }}
+          name: etutor-backend-${{ github.sha }}-${{ matrix.arch }}
           path: image-artifact/
           if-no-files-found: error
           compression-level: 0
