@@ -25,7 +25,7 @@ final class AdmissionEnrollmentProbe {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     static void verify(JdbcTemplate admin, DriverManagerDataSource source, String role, HttpClient client, String base,
-            String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group, UUID first) throws Exception {
+            String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group, UUID first, String checker) throws Exception {
         var approved = Map.of("branchId", branch, "expectedVersion", 3);
         String firstHold = path(first, "seat-reservation");
         assertStatus(403, client, base, firstHold, firstAdmin, "no-permission", approved);
@@ -120,12 +120,12 @@ final class AdmissionEnrollmentProbe {
               AND event_type='EnrollmentFeeInitializationRequested' AND aggregate_version=4
               AND payload->>'enrollmentId'=?
             """, Integer.class, tenant, winner, enrollmentId.toString()));
-        verifyFeeInitialization(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, winner, enrollmentId);
+        verifyFeeInitialization(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, winner, enrollmentId, checker);
     }
 
     private static void verifyFeeInitialization(JdbcTemplate admin, HttpClient client, String base,
             String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group,
-            UUID application, UUID enrollment) throws Exception {
+            UUID application, UUID enrollment, String checker) throws Exception {
         UUID published = UUID.randomUUID(), unpublished = UUID.randomUUID(), head = UUID.randomUUID();
         admin.update("INSERT INTO finance.fee_head VALUES (?,?,'TUITION','Tuition','REVENUE')", tenant, head);
         admin.update("INSERT INTO finance.fee_structure VALUES (?,?,?,1,'INR','PUBLISHED')", tenant, published, group);
@@ -172,11 +172,11 @@ final class AdmissionEnrollmentProbe {
               AND event_type='StudentEnrolled' AND aggregate_version=5
               AND payload->>'feeAccountId'=?
             """, Integer.class, tenant, application, feeAccount.toString()));
-        verifyOfflineCollection(admin, client, base, firstAdmin, otherTenant, tenant, branch, wrongBranch, feeAccount);
+        verifyOfflineCollection(admin, client, base, firstAdmin, otherTenant, tenant, branch, wrongBranch, feeAccount, checker);
     }
 
     private static void verifyOfflineCollection(JdbcTemplate admin, HttpClient client, String base, String firstAdmin,
-            String otherTenant, UUID tenant, UUID branch, UUID wrongBranch, UUID account) throws Exception {
+            String otherTenant, UUID tenant, UUID branch, UUID wrongBranch, UUID account, String checker) throws Exception {
         String action = "v1/finance/offline-collections";
         var payment = Map.of("branchId", branch, "feeAccountId", account, "cashReference", "CASH-001", "amount", "125.25");
         assertStatus(401, client, base, action, null, "cash", payment);
@@ -216,6 +216,81 @@ final class AdmissionEnrollmentProbe {
         assertEquals(0, admin.queryForObject("""
             SELECT count(*) FROM finance.allocation WHERE tenant_id=? AND payment_id=?
             """, Integer.class, tenant, paymentId));
+        verifyOfflineApproval(admin, client, base, firstAdmin, otherTenant, checker, tenant, branch, wrongBranch, paymentId);
+    }
+
+    private static void verifyOfflineApproval(JdbcTemplate admin, HttpClient client, String base, String maker,
+            String otherTenant, String checkerToken, UUID tenant, UUID branch, UUID wrongBranch, UUID payment)
+            throws Exception {
+        UUID checker = UUID.randomUUID(), checkerRole = UUID.randomUUID();
+        admin.update("INSERT INTO iam.membership (tenant_id,id,issuer,subject,status) VALUES (?,?,?,'cash-checker','ACTIVE')",
+            tenant, checker, "https://issuer.example.invalid");
+        admin.update("INSERT INTO iam.role VALUES (?,?,'CASH_CHECKER')", tenant, checkerRole);
+        admin.update("INSERT INTO iam.membership_role VALUES (?,?,?)", tenant, checker, checkerRole);
+        admin.update("INSERT INTO iam.branch_grant VALUES (?,?,?),(?,?,?)", tenant, checker, branch, tenant, checker, wrongBranch);
+        String action = "v1/finance/offline-collections/" + payment + "/approval";
+        var request = Map.of("branchId", branch, "effectiveOn", "2029-02-01");
+        assertStatus(403, client, base, action, checkerToken, "cash-approval", request);
+        admin.update("INSERT INTO iam.role_permission VALUES (?,?,'finance.offline_collection.approve')", tenant, checkerRole);
+        admin.update("""
+            INSERT INTO iam.role_permission (tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'finance.offline_collection.approve' FROM iam.role
+            WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(403, client, base, action, maker, "cash-approval", request);
+        assertStatus(404, client, base, action, otherTenant, "cash-approval", request);
+        assertStatus(404, client, base, action, checkerToken, "cash-approval",
+            Map.of("branchId", wrongBranch, "effectiveOn", "2029-02-01"));
+        assertStatus(409, client, base, action, checkerToken, "cash-approval", request);
+        assertEquals("PENDING", admin.queryForObject("SELECT status FROM finance.payment WHERE tenant_id=? AND id=?",
+            String.class, tenant, payment));
+
+        UUID cash = UUID.randomUUID(), liabilities = UUID.randomUUID();
+        admin.update("""
+            INSERT INTO finance.ledger_account VALUES (?,?,'CASH','Cash','ASSET','INR'),
+                (?,?,'UNAPPLIED','Unapplied collections','LIABILITY','INR')
+            """, tenant, cash, tenant, liabilities);
+        admin.update("INSERT INTO finance.offline_cash_posting_config VALUES (?,?,'INR',?,?)",
+            tenant, branch, cash, liabilities);
+
+        // A late failure must roll back settlement, both journal lines, the receipt counter and the retry record.
+        admin.execute("REVOKE INSERT (tenant_id,id,payment_id,receipt_no) ON finance.receipt FROM etutor_offline_cash_poster");
+        try {
+            assertStatus(403, client, base, action, checkerToken, "cash-approval", request);
+            assertEquals("PENDING", admin.queryForObject("SELECT status FROM finance.payment WHERE tenant_id=? AND id=?",
+                String.class, tenant, payment));
+            assertEquals(0, admin.queryForObject("SELECT count(*) FROM finance.journal WHERE tenant_id=? AND reference=?",
+                Integer.class, tenant, "offline-cash:" + payment));
+            assertEquals(0, admin.queryForObject(
+                "SELECT count(*) FROM finance.offline_cash_receipt_counter WHERE tenant_id=?", Integer.class, tenant));
+        } finally {
+            admin.execute("GRANT INSERT (tenant_id,id,payment_id,receipt_no) ON finance.receipt TO etutor_offline_cash_poster");
+        }
+        var settled = create(200, client, base, action, checkerToken, "cash-approval", request);
+        UUID journal = UUID.fromString(settled.required("journalId").asText());
+        UUID receipt = UUID.fromString(settled.required("receiptId").asText());
+        assertEquals("SETTLED", settled.required("status").asText());
+        assertEquals("OFFLINE-CASH-1", settled.required("receiptNumber").asText());
+        assertEquals("125.2500", settled.required("amount").asText());
+        assertStatus(409, client, base, action, checkerToken, "another-key", request);
+        assertEquals(List.of(cash + "=125.2500/0.0000", liabilities + "=0.0000/125.2500"), admin.queryForList("""
+            SELECT account_id::text||'='||debit::text||'/'||credit::text FROM finance.journal_line
+            WHERE tenant_id=? AND journal_id=? ORDER BY line_no
+            """, String.class, tenant, journal));
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM finance.offline_collection c
+            JOIN finance.payment p ON p.tenant_id=c.tenant_id AND p.id=c.payment_id
+            JOIN finance.journal j ON j.tenant_id=c.tenant_id AND j.id=c.journal_id
+            JOIN finance.receipt r ON r.tenant_id=p.tenant_id AND r.payment_id=p.id
+            WHERE c.tenant_id=? AND p.id=? AND c.approved_by=? AND c.approved_by<>c.recorded_by
+              AND p.status='SETTLED' AND j.status='POSTED' AND j.posted_by=c.approved_by AND j.created_by=c.recorded_by
+              AND j.effective_on=DATE '2029-02-01' AND r.id=?
+            """, Integer.class, tenant, payment, checker, receipt));
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM integration.outbox WHERE tenant_id=? AND aggregate_id=? AND event_type='PaymentPosted'
+            """, Integer.class, tenant, payment));
+        assertEquals(0, admin.queryForObject("SELECT count(*) FROM finance.allocation WHERE tenant_id=? AND payment_id=?",
+            Integer.class, tenant, payment));
     }
 
     private static String path(UUID application, String action) {

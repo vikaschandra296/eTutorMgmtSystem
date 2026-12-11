@@ -24,3 +24,5 @@ At-least-once delivery: outbox in same transaction, consumer inbox unique event 
 `EnrollmentFeeInitializationRequested` v1 carries `applicationId`, `branchId`, `groupId` and `enrollmentId`. The enrollment command records it atomically with the application status change. The application remains `ENROLLING` until fee initialization is acknowledged.
 
 `StudentEnrolled` v1 records the completed enrollment after fee initialization. Its payload carries `applicationId`, `branchId`, `groupId`, `enrollmentId` and `feeAccountId`.
+
+`PaymentPosted` v1 for offline cash carries `paymentId`, `branchId`, `journalId`, `receiptId`, `amount` and `currency`. Its amount is a decimal string. The event commits with settlement, the journal and the receipt.

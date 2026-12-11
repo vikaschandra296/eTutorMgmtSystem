@@ -331,8 +331,16 @@ final class TenantJpaJdbcTransactionProbe {
     }
 
     private static String token(RSASSASigner signer, UUID tenant, String audience) throws Exception {
+        return signedActor(signer, tenant, audience, "capacity-probe");
+    }
+
+    static String checkerToken(RSASSASigner signer, UUID tenant) throws Exception {
+        return signedActor(signer, tenant, AUDIENCE, "cash-checker");
+    }
+
+    private static String signedActor(RSASSASigner signer, UUID tenant, String audience, String subject) throws Exception {
         var claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(audience)
-            .subject("capacity-probe").claim("tenant_id", tenant.toString())
+            .subject(subject).claim("tenant_id", tenant.toString())
             .expirationTime(Date.from(Instant.now().plusSeconds(300))).build();
         var jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), claims);
         jwt.sign(signer);
