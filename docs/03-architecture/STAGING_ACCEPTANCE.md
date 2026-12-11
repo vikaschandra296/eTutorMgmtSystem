@@ -4,6 +4,43 @@ The [Flyway migration validation workflow](../../.github/workflows/flyway-valida
 
 For persistent staging, provide a target database, backend deployment and test identity provider with separate requester and approver identities. Apply migrations through V056 and [provision the restricted API login](../../backend/PERSISTENCE_ARCHITECTURE.md#apply-the-runtime-grants). Configure the runtime database connection and the actual staging issuer and audience before running acceptance.
 
+## Provision a persistent staging host
+
+On an authorized Docker Compose host, keep one Compose project for each PostgreSQL major. Set `ETUTOR_STAGING_PG_MAJOR` to `16` or `18` and choose a distinct `ETUTOR_STAGING_API_PORT` for each project. Set `ETUTOR_STAGING_IMAGE` to the verified backend image tag and supply `ETUTOR_STAGING_JWT_ISSUER` and `ETUTOR_STAGING_JWT_AUDIENCE` from the staging identity provider. Set `ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE` and `ETUTOR_STAGING_DB_API_PASSWORD_FILE` to files managed outside the checkout. Ensure the mounted files are readable by their recipient service users and that the host directory restricts access.
+
+From the checkout at the image commit, export `COMPOSE_FILE=deploy/staging/compose.yml` and run these commands for each PostgreSQL major.
+
+```sh
+docker compose config --quiet
+docker compose up -d --wait db
+docker compose run --rm migrate
+docker compose exec db psql -X -v ON_ERROR_STOP=1 -U migration_admin -d etutor_staging
+```
+
+At the first setup of each database, create the runtime login in that psql session and use the interactive prompt to assign the password from the staging secret store.
+
+```sql
+CREATE ROLE etutor_api LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
+\password etutor_api
+\q
+```
+
+Apply the runtime grants through the staging database container, then start the API.
+
+```sh
+{
+  printf '%s\n' "SELECT set_config('etutor.runtime_role','etutor_api',false);"
+  cat backend/src/main/resources/db/access/runtime-api.sql
+} | docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U migration_admin -d etutor_staging
+
+docker compose up -d api
+curl --fail --show-error "http://127.0.0.1:${ETUTOR_STAGING_API_PORT}/actuator/health"
+```
+
+The API port binds to the host loopback for an HTTPS proxy or an authenticated tunnel. PostgreSQL has no published port. Keep the named database volumes when stopping the stack. Use a different project for each PostgreSQL major, and recreate the API container after replacing the database container because they share a network namespace.
+
+The acceptance workflow starts the same database service, runs the full synthetic flow, recreates the database container, and checks the expected finance data remains in its named volume. It also exercises the staging migration service against the preserved database.
+
 ## Deploy the verified backend image
 
 Use the `etutor-backend-<commit>` artifact from a successful [Backend foundation workflow](../../.github/workflows/backend-foundation.yml) on `integration/product-foundation`. Verify `SHA256SUMS` in the downloaded artifact directory, then import the image into the deployment platform. For a Docker host, run `sha256sum -c SHA256SUMS` and `docker image load -i etutor-backend.tar.gz`. The image tag is the tested Git commit. CI starts the image as a non-root user and probes its HTTP health endpoint.
@@ -28,7 +65,7 @@ Prepare one approved JSON file per branch and currency. Use existing ledger acco
 }
 ```
 
-Connect to staging with an authorized finance deployment account. Run from the repository root with the path to the approved mapping in `ETUTOR_LEDGER_MAPPING_FILE`.
+Connect to staging with an authorized finance deployment account. Run from the repository root with the path to the synthetic or approved mapping in `ETUTOR_LEDGER_MAPPING_FILE`. Keep synthetic mappings in staging until finance approves the real branch mappings for go-live. If PostgreSQL is running in Compose, use `docker compose exec -T db psql -U migration_admin -d etutor_staging` as the database client and send the mapping script through standard input.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -v ledger_mapping="$(cat "$ETUTOR_LEDGER_MAPPING_FILE")" <<'SQL'

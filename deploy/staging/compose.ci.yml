@@ -1,0 +1,5 @@
+# The Java acceptance probe connects from the runner. The staging file keeps PostgreSQL unpublished.
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
