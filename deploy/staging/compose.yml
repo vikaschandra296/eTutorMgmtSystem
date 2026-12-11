@@ -1,0 +1,80 @@
+name: etutor-staging-pg${ETUTOR_STAGING_PG_MAJOR:?select PostgreSQL 16 or 18}
+
+services:
+  db:
+    image: postgres:${ETUTOR_STAGING_PG_MAJOR:?select PostgreSQL 16 or 18}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: migration_admin
+      POSTGRES_DB: etutor_staging
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+      PGDATA: /var/lib/postgresql/${ETUTOR_STAGING_PG_MAJOR}/docker
+    secrets:
+      - db_admin_password
+    volumes:
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${ETUTOR_STAGING_API_PORT:?set a host port for the API}:8080"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "migration_admin", "-d", "etutor_staging"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: flyway/flyway:13.13.0
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export FLYWAY_PASSWORD="$$(cat /run/secrets/db_admin_password)"
+        exec /flyway/flyway migrate
+    environment:
+      FLYWAY_URL: jdbc:postgresql://db:5432/etutor_staging
+      FLYWAY_USER: migration_admin
+      FLYWAY_LOCATIONS: filesystem:/migrations
+      FLYWAY_CLEAN_DISABLED: "true"
+      FLYWAY_BASELINE_ON_MIGRATE: "false"
+      FLYWAY_VALIDATE_ON_MIGRATE: "true"
+    volumes:
+      - ../../docs/04-database/DB_MIGRATIONS:/migrations:ro
+    secrets:
+      - db_admin_password
+
+  api:
+    image: ${ETUTOR_STAGING_IMAGE:?set the verified backend image tag}
+    pull_policy: never
+    restart: unless-stopped
+    # Share loopback with PostgreSQL on the same host. The DB port stays unpublished.
+    network_mode: service:db
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SPRING_PROFILES_ACTIVE: runtime-db
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+      ETUTOR_RUNTIME_DB_URL: jdbc:postgresql://127.0.0.1:5432/etutor_staging
+      ETUTOR_RUNTIME_DB_USER: etutor_api
+      ETUTOR_SECURITY_JWT_ENABLED: "true"
+      ETUTOR_SECURITY_JWT_ISSUER: ${ETUTOR_STAGING_JWT_ISSUER:?set the staging HTTPS issuer}
+      ETUTOR_SECURITY_JWT_AUDIENCE: ${ETUTOR_STAGING_JWT_AUDIENCE:?set the staging JWT audience}
+    secrets:
+      - source: db_api_password
+        target: ETUTOR_RUNTIME_DB_PASSWORD
+
+secrets:
+  db_admin_password:
+    file: ${ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE:?set the admin password file path}
+  db_api_password:
+    file: ${ETUTOR_STAGING_DB_API_PASSWORD_FILE:?set the API password file path}
+
+volumes:
+  pgdata:
