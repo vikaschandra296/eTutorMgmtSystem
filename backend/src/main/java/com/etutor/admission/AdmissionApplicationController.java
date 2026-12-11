@@ -71,6 +71,15 @@ public class AdmissionApplicationController {
             text(body, "studentNo", 64), date(body, "startsOn"));
     }
 
+    @PostMapping(path = "/v1/admissions/applications/{applicationId}/fee-initialization", consumes = "application/json")
+    public AdmissionApplicationCommands.FeeInitialization initializeFees(Authentication actor,
+            @PathVariable String applicationId, @RequestHeader("Idempotency-Key") @ValidIdempotencyKey String key,
+            @RequestBody JsonNode body) {
+        long version = expectedVersion(body, 3);
+        return commands.initializeFees(actor, key, uuid(body, "branchId"), uuid(applicationId), version,
+            uuid(body, "feeStructureId"));
+    }
+
     private AdmissionApplicationCommands.Transitioned transition(Authentication actor, String applicationId,
             String key, JsonNode body, Decision decision) {
         long version = expectedVersion(body, 2);

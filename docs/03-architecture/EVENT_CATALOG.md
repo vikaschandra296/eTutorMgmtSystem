@@ -22,3 +22,5 @@ At-least-once delivery: outbox in same transaction, consumer inbox unique event 
 `AdmissionApproved` v1 carries `applicationId`, `branchId` and `groupId`. The aggregate version is the application's committed version. The approval transaction records the event for the admission saga.
 
 `EnrollmentFeeInitializationRequested` v1 carries `applicationId`, `branchId`, `groupId` and `enrollmentId`. The enrollment command records it atomically with the application status change. The application remains `ENROLLING` until fee initialization is acknowledged.
+
+`StudentEnrolled` v1 records the completed enrollment after fee initialization. Its payload carries `applicationId`, `branchId`, `groupId`, `enrollmentId` and `feeAccountId`.

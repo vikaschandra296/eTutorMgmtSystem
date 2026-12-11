@@ -120,6 +120,58 @@ final class AdmissionEnrollmentProbe {
               AND event_type='EnrollmentFeeInitializationRequested' AND aggregate_version=4
               AND payload->>'enrollmentId'=?
             """, Integer.class, tenant, winner, enrollmentId.toString()));
+        verifyFeeInitialization(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, winner, enrollmentId);
+    }
+
+    private static void verifyFeeInitialization(JdbcTemplate admin, HttpClient client, String base,
+            String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group,
+            UUID application, UUID enrollment) throws Exception {
+        UUID published = UUID.randomUUID(), unpublished = UUID.randomUUID(), head = UUID.randomUUID();
+        admin.update("INSERT INTO finance.fee_head VALUES (?,?,'TUITION','Tuition','REVENUE')", tenant, head);
+        admin.update("INSERT INTO finance.fee_structure VALUES (?,?,?,1,'INR','PUBLISHED')", tenant, published, group);
+        admin.update("INSERT INTO finance.fee_structure VALUES (?,?,?,2,'INR','DRAFT')", tenant, unpublished, group);
+        String action = path(application, "fee-initialization");
+        var request = Map.of("branchId", branch, "expectedVersion", 4, "feeStructureId", published);
+        assertStatus(403, client, base, action, firstAdmin, "fees", request);
+        admin.update("""
+            INSERT INTO iam.role_permission (tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'finance.enrollment.initialize'
+            FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(404, client, base, action, otherTenant, "fees", request);
+        UUID wrongBranch = admin.queryForObject(
+            "SELECT id FROM institution.branch WHERE tenant_id=? AND code='SECOND'", UUID.class, tenant);
+        assertStatus(404, client, base, action, firstAdmin, "wrong-branch",
+            Map.of("branchId", wrongBranch, "expectedVersion", 4, "feeStructureId", published));
+        assertStatus(404, client, base, action, firstAdmin, "fees",
+            Map.of("branchId", branch, "expectedVersion", 4, "feeStructureId", unpublished));
+        assertStatus(409, client, base, action, firstAdmin, "fees", request);
+        assertEquals(0, admin.queryForObject("SELECT count(*) FROM finance.fee_account WHERE tenant_id=? AND enrollment_id=?",
+            Integer.class, tenant, enrollment));
+        assertEquals("ENROLLING", admin.queryForObject("SELECT status FROM admission.application WHERE tenant_id=? AND id=?",
+            String.class, tenant, application));
+
+        admin.update("INSERT INTO finance.installment VALUES (?,?,?,?,DATE '2029-02-01',125.2500)",
+            tenant, UUID.randomUUID(), published, head);
+        admin.update("INSERT INTO finance.installment VALUES (?,?,?,?,DATE '2029-03-01',225.7500)",
+            tenant, UUID.randomUUID(), published, head);
+        var initialized = create(200, client, base, action, firstAdmin, "fees", request);
+        assertEquals("ENROLLED", initialized.required("status").asText());
+        assertEquals(5, initialized.required("version").longValue());
+        assertEquals(2, initialized.required("demandCount").intValue());
+        UUID feeAccount = UUID.fromString(initialized.required("feeAccountId").asText());
+        assertEquals("INR", admin.queryForObject("""
+            SELECT currency FROM finance.fee_account WHERE tenant_id=? AND id=? AND enrollment_id=?
+            """, String.class, tenant, feeAccount, enrollment));
+        assertEquals(List.of("125.2500@2029-02-01", "225.7500@2029-03-01"), admin.queryForList("""
+            SELECT amount::text||'@'||due_on::text FROM finance.demand WHERE tenant_id=? AND account_id=? ORDER BY due_on
+            """, String.class, tenant, feeAccount));
+        assertStatus(409, client, base, action, firstAdmin, "duplicate-fees", request);
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM integration.outbox WHERE tenant_id=? AND aggregate_id=?
+              AND event_type='StudentEnrolled' AND aggregate_version=5
+              AND payload->>'feeAccountId'=?
+            """, Integer.class, tenant, application, feeAccount.toString()));
     }
 
     private static String path(UUID application, String action) {

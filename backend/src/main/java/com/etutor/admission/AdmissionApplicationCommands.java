@@ -84,11 +84,30 @@ public class AdmissionApplicationCommands {
             }, Enrollment::enrollmentId, branch);
     }
 
+    public FeeInitialization initializeFees(Authentication actor, String key, UUID branch, UUID application,
+            long version, UUID structure) {
+        return writes.executeForBranch(actor, key, "finance.enrollment.initialize",
+            List.of(branch, application, version, structure), FeeInitialization.class, 200, (tenant, membership) -> {
+                try {
+                    return jdbc.queryForObject("SELECT * FROM finance.initialize_enrollment_fees(?, ?, ?, ?, ?)",
+                        (rows, row) -> new FeeInitialization(application, rows.getObject("enrollment_id", UUID.class),
+                            rows.getObject("fee_account_id", UUID.class), rows.getInt("demand_count"),
+                            "ENROLLED", rows.getLong("application_version")),
+                        application, branch, membership, version, structure);
+                } catch (RuntimeException failure) {
+                    throw stateError(failure, "Enrollment or fee structure prerequisites are not met.");
+                }
+            }, FeeInitialization::feeAccountId, branch);
+    }
+
+    public record FeeInitialization(UUID applicationId, UUID enrollmentId, UUID feeAccountId,
+                                    int demandCount, String status, long version) {}
+
     private static RuntimeException stateError(RuntimeException failure, String conflict) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof SQLException sql && sql.getSQLState() != null) {
                 return switch (sql.getSQLState()) {
-                    case "P0002" -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Admission application unavailable.");
+                    case "P0002" -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Requested admission resource unavailable.");
                     case "23514" -> new ResponseStatusException(HttpStatus.CONFLICT, conflict);
                     default -> failure;
                 };
