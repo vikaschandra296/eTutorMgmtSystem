@@ -262,6 +262,72 @@ paths:
           $ref: '#/components/responses/ApplicationUnavailable'
         '409':
           $ref: '#/components/responses/SeatConflict'
+  /v1/admissions/applications/{applicationId}/fee-initialization:
+    post:
+      operationId: initializeEnrollmentFees
+      description: Requires finance.enrollment.initialize and branch access. Select an existing published fee structure for the enrollment's group. Creates a fee account and one demand per installment and finalizes the application as ENROLLED in the same transaction. An identical authorized retry returns the original result.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/TransitionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [branchId, expectedVersion, feeStructureId]
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                expectedVersion:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  maximum: 9223372036854775806
+                feeStructureId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Fee account initialized and enrollment finalized, or original result replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [applicationId, enrollmentId, feeAccountId, demandCount, status, version]
+                properties:
+                  applicationId:
+                    type: string
+                    format: uuid
+                  enrollmentId:
+                    type: string
+                    format: uuid
+                  feeAccountId:
+                    type: string
+                    format: uuid
+                  demandCount:
+                    type: integer
+                    minimum: 1
+                  status:
+                    const: ENROLLED
+                  version:
+                    type: integer
+                    format: int64
+                    minimum: 1
+        '400':
+          $ref: '#/components/responses/InvalidTransition'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/PermissionRequired'
+        '404':
+          $ref: '#/components/responses/FeeInitializationUnavailable'
+        '409':
+          $ref: '#/components/responses/FeeInitializationConflict'
 components:
   securitySchemes:
     bearerAuth:
@@ -317,6 +383,18 @@ components:
             $ref: '#/components/schemas/Problem'
     SeatConflict:
       description: Stale application version, invalid status, unavailable seat, missing or expired hold, duplicate student number, or idempotency conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    FeeInitializationUnavailable:
+      description: Application, branch, or published fee structure unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    FeeInitializationConflict:
+      description: Stale version, invalid enrollment state, no installments, duplicate account, or idempotency conflict
       content:
         application/problem+json:
           schema:
