@@ -9,7 +9,7 @@ paths:
   /v1/institution/branches:
     post:
       operationId: createBranch
-      description: Requires active tenant membership and institution branch creation permission. Replays of the same idempotency key and payload return the original result; different payload conflicts.
+      description: Requires active tenant membership and institution branch creation permission. Creation assigns branch access to the creating membership in the same transaction. Replaying the same key and payload returns the original result without recreating a revoked grant. A different payload conflicts.
       parameters:
         - name: Idempotency-Key
           in: header

@@ -37,6 +37,7 @@ final class OnboardingProbe {
         admin.execute("GRANT USAGE ON SCHEMA iam TO etutor_ci_invitation_dispatch");
         admin.execute("GRANT EXECUTE ON FUNCTION iam.pending_admin_invitation_email(uuid) TO etutor_ci_invitation_dispatch");
         admin.execute("GRANT INSERT ON iam.admin_invitation, academic.academic_year, academic.program, academic.learning_group TO " + role);
+        admin.execute("GRANT INSERT (tenant_id, membership_id, branch_id) ON iam.branch_grant TO " + role);
         admin.execute("GRANT SELECT (tenant_id,id) ON academic.academic_year, academic.program TO " + role);
         UUID member = admin.queryForObject("SELECT id FROM iam.membership WHERE tenant_id=? AND issuer=? AND subject=?",
             UUID.class, tenant, ISSUER, SUBJECT);
@@ -106,9 +107,8 @@ final class OnboardingProbe {
             assertNull(dispatchAddress(url, user, password, provisioned, replacementBootstrapId));
             assertEquals("ACCEPTED", firstMembership.required("status").asText());
             assertEquals(bootstrapped, assertStatus(202, client, base, bootstrap, jwt, "bootstrap", firstAdmin));
-            var firstBranch = create(201, client, base, "v1/institution/branches", firstAdminToken, "first-branch",
-                Map.of("code", "FIRST", "name", "First Branch"));
-            assertEquals("ACTIVE", firstBranch.required("status").asText());
+            verifyBranchCreatorAccess(admin, role, client, base, firstAdminToken, jwt, provisioned,
+                UUID.fromString(firstMembership.required("membershipId").asText()));
             admin.update("UPDATE platform.tenant SET status='SUSPENDED' WHERE id=?", provisioned);
             assertStatus(409, client, base, activation, jwt, "activation", Map.of());
             admin.update("UPDATE platform.provisioning_actor SET enabled=false WHERE issuer=? AND subject=?", ISSUER, SUBJECT);
@@ -200,6 +200,53 @@ final class OnboardingProbe {
         }
     }
 
+    private static void verifyBranchCreatorAccess(JdbcTemplate admin, String role, HttpClient client,
+            String base, String firstAdmin, String otherTenantAdmin, UUID tenant, UUID membership) throws Exception {
+        String path = "v1/institution/branches";
+        var input = Map.of("code", "FIRST", "name", "First Branch");
+        admin.execute("REVOKE INSERT (tenant_id, membership_id, branch_id) ON iam.branch_grant FROM " + role);
+        try {
+            assertStatus(403, client, base, path, firstAdmin, "first-branch", input);
+            assertEquals(0, admin.queryForObject("SELECT count(*) FROM institution.branch WHERE tenant_id=?",
+                Integer.class, tenant));
+            assertEquals(0, admin.queryForObject("""
+                SELECT count(*) FROM integration.idempotency_request WHERE tenant_id=? AND idempotency_key='first-branch'
+                """, Integer.class, tenant));
+        } finally {
+            admin.execute("GRANT INSERT (tenant_id, membership_id, branch_id) ON iam.branch_grant TO " + role);
+        }
+
+        var first = create(201, client, base, path, firstAdmin, "first-branch", input);
+        UUID branch = UUID.fromString(first.required("id").asText());
+        assertEquals("ACTIVE", first.required("status").asText());
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM iam.branch_grant WHERE tenant_id=? AND membership_id=? AND branch_id=?
+            """, Integer.class, tenant, membership, branch));
+        assertEquals(1, admin.queryForObject("SELECT count(*) FROM iam.branch_grant WHERE branch_id=?",
+            Integer.class, branch));
+
+        var year = create(201, client, base, "v1/academic/academic-years", firstAdmin, "first-year",
+            Map.of("code", "AY-29", "startsOn", "2029-01-01", "endsOn", "2029-12-31"));
+        var program = create(201, client, base, "v1/academic/programs", firstAdmin, "first-program",
+            Map.of("code", "PRIMARY", "name", "Primary School", "kind", "SCHOOL"));
+        var group = create(201, client, base, "v1/academic/learning-groups", firstAdmin, "first-group",
+            Map.of("branchId", branch, "yearId", year.required("id").asText(),
+                "programId", program.required("id").asText(), "code", "GRADE-1", "capacity", 10));
+
+        String capacity = "v1/academic/learning-groups/" + group.required("id").asText() + "/capacity";
+        var patch = Map.of("capacity", 11, "expectedCapacity", 10, "expectedRevision", 0);
+        assertStatus(404, client, base, "PATCH", capacity, otherTenantAdmin, "first-capacity", patch);
+        assertEquals(11, assertStatus(200, client, base, "PATCH", capacity, firstAdmin, "first-capacity", patch)
+            .required("capacity").intValue());
+
+        admin.update("DELETE FROM iam.branch_grant WHERE tenant_id=? AND membership_id=? AND branch_id=?",
+            tenant, membership, branch);
+        assertEquals(first, assertStatus(201, client, base, path, firstAdmin, "first-branch", input));
+        assertStatus(404, client, base, "PATCH", capacity, firstAdmin, "first-capacity", patch);
+        assertEquals(0, admin.queryForObject("SELECT count(*) FROM iam.branch_grant WHERE branch_id=?",
+            Integer.class, branch));
+    }
+
     private static void assertQueued(JdbcTemplate admin, UUID tenant, UUID invitation) {
         assertEquals(1, admin.queryForObject("""
             SELECT count(*) FROM integration.outbox
@@ -244,9 +291,14 @@ final class OnboardingProbe {
 
     private static JsonNode assertStatus(int status, HttpClient client, String base, String path, String jwt,
             String key, Map<String, ?> input) throws Exception {
+        return assertStatus(status, client, base, "POST", path, jwt, key, input);
+    }
+
+    private static JsonNode assertStatus(int status, HttpClient client, String base, String method, String path,
+            String jwt, String key, Map<String, ?> input) throws Exception {
         var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(25))
             .header("Content-Type", "application/json").header("Idempotency-Key", key)
-            .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(input)));
+            .method(method, HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(input)));
         if (jwt != null) {
             request.header("Authorization", "Bearer " + jwt);
         }
