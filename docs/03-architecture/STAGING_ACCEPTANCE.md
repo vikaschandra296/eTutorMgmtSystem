@@ -4,6 +4,19 @@ The [Flyway migration validation workflow](../../.github/workflows/flyway-valida
 
 For persistent staging, provide a target database, backend deployment and test identity provider with separate requester and approver identities. Apply migrations through V056 and [provision the restricted API login](../../backend/PERSISTENCE_ARCHITECTURE.md#apply-the-runtime-grants). Configure the runtime database connection and the actual staging issuer and audience before running acceptance.
 
+## Rehearse on a Windows laptop
+
+Use Docker Desktop in Linux-container mode with its WSL 2 backend. Enable integration for your Ubuntu WSL distribution in Docker Desktop. Open Ubuntu, clone the repository into your Linux home directory, and check out `integration/product-foundation`.
+
+Run each version separately. The script starts an isolated PostgreSQL project, runs the Java acceptance suite in a container, replaces PostgreSQL, and checks that the named volume preserved the expected financial rows. It requires Docker Compose with support for the `!reset` merge tag. Java and Maven run in a container.
+
+```sh
+bash deploy/staging/rehearse.sh 16
+bash deploy/staging/rehearse.sh 18
+```
+
+The rehearsal uses synthetic data and opens no host ports. It removes its own containers and volume afterward. This runs the API inside the acceptance suite. For an ongoing staging API on the laptop, use the separate persistent deployment setup below and configure a staging identity provider.
+
 ## Provision a persistent staging host
 
 On an authorized Docker Compose host, keep one Compose project for each PostgreSQL major. Set `ETUTOR_STAGING_PG_MAJOR` to `16` or `18` and choose a distinct `ETUTOR_STAGING_API_PORT` for each project. Set `ETUTOR_STAGING_IMAGE` to the verified backend image tag and supply `ETUTOR_STAGING_JWT_ISSUER` and `ETUTOR_STAGING_JWT_AUDIENCE` from the staging identity provider. Set `ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE` and `ETUTOR_STAGING_DB_API_PASSWORD_FILE` to files managed outside the checkout. Ensure the mounted files are readable by their recipient service users and that the host directory restricts access.

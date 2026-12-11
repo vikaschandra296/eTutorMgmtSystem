@@ -17,62 +17,13 @@ jobs:
       fail-fast: false
       matrix:
         postgres: ['16', '18']
-    env:
-      COMPOSE_FILE: deploy/staging/compose.yml:deploy/staging/compose.ci.yml
-      ETUTOR_STAGING_PG_MAJOR: ${{ matrix.postgres }}
-      ETUTOR_STAGING_API_PORT: 18080
-      ETUTOR_STAGING_IMAGE: etutor-backend:ci-placeholder
-      ETUTOR_STAGING_JWT_ISSUER: https://issuer.example.invalid
-      ETUTOR_STAGING_JWT_AUDIENCE: etutor-staging-ci
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: backend/pom.xml
-      - name: Start PostgreSQL with the staging Compose definition
-        run: |
-          umask 077
-          export ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE="$RUNNER_TEMP/etutor-admin-password"
-          export ETUTOR_STAGING_DB_API_PASSWORD_FILE="$RUNNER_TEMP/etutor-api-password"
-          printf 'ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE=%s\nETUTOR_STAGING_DB_API_PASSWORD_FILE=%s\n' \
-            "$ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE" "$ETUTOR_STAGING_DB_API_PASSWORD_FILE" >> "$GITHUB_ENV"
-          printf '%s' ci_only_migration_password > "$ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE"
-          printf '%s' unused_in_ci > "$ETUTOR_STAGING_DB_API_PASSWORD_FILE"
-          chmod a+r "$ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE" "$ETUTOR_STAGING_DB_API_PASSWORD_FILE"
-          docker compose config --quiet
-          docker compose up -d --wait db
       - name: Rehearse onboarding, admission and cash allocation
-        env:
-          ETUTOR_MIGRATION_TEST_URL: jdbc:postgresql://localhost:5432/etutor_staging
-          ETUTOR_MIGRATION_TEST_USER: migration_admin
-          ETUTOR_MIGRATION_TEST_PASSWORD: ci_only_migration_password
-          ETUTOR_MIGRATION_TEST_LOCATION: ${{ github.workspace }}/docs/04-database/DB_MIGRATIONS
-        run: mvn -B -ntp -f backend/pom.xml -Dtest=FlywayMigrationIT -Dsurefire.failIfNoSpecifiedTests=true test
-      - name: Verify mappings and journals survive database container replacement
         shell: bash
-        run: |
-          set -euo pipefail
-          snapshot() {
-            docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U migration_admin -d etutor_staging -At <<'SQL'
-          SELECT count(*) FROM finance.offline_cash_allocation_config;
-          SELECT count(*) FROM finance.receipt;
-          SELECT count(*) FROM finance.journal WHERE status='POSTED';
-          SELECT count(*) FROM finance.allocation;
-          SQL
-          }
-          before="$(snapshot)"
-          test "$(wc -l <<< "$before")" -eq 4
-          if grep -qx '0' <<< "$before"; then
-            echo 'Missing expected acceptance data' >&2
-            exit 1
-          fi
-          docker compose rm --stop --force db
-          docker compose up -d --wait db
-          test "$before" = "$(snapshot)"
-          docker compose run --rm migrate
+        env:
+          POSTGRES_MAJOR: ${{ matrix.postgres }}
+        run: bash deploy/staging/rehearse.sh "$POSTGRES_MAJOR"
       - name: Summarize disposable staging acceptance
         if: success()
         run: |
@@ -87,6 +38,3 @@ jobs:
             echo '- Ran the staging Flyway migration service against the preserved database.'
             echo '- Used synthetic school data, signed test tokens and a simulated email provider.'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Remove the disposable CI project
-        if: always() && env.ETUTOR_STAGING_DB_ADMIN_PASSWORD_FILE != ''
-        run: docker compose down --volumes
