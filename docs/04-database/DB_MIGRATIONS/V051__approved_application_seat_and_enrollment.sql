@@ -120,8 +120,6 @@ BEGIN
     INSERT INTO student.enrollment(tenant_id,id,student_id,group_id,application_id,starts_on,status)
     VALUES (tenant,new_enrollment,new_student,target_group,target_application,enrollment_start,'ACTIVE');
 
-    SET CONSTRAINTS admission.commit_linkage_guard IMMEDIATE;
-    SET CONSTRAINTS admission.commit_linkage_guard DEFERRED;
     UPDATE admission.application a SET status='ENROLLING',version=a.version+1
     WHERE a.tenant_id=tenant AND a.id=target_application RETURNING a.version INTO updated_version;
 
@@ -136,6 +134,11 @@ $$;
 ALTER FUNCTION admission.lock_approved_application(uuid,uuid,uuid,uuid,bigint) OWNER TO etutor_admission_enrollment;
 ALTER FUNCTION admission.reserve_application_seat(uuid,uuid,uuid,bigint) OWNER TO etutor_admission_enrollment;
 ALTER FUNCTION admission.enroll_approved_application(uuid,uuid,uuid,bigint,text,date) OWNER TO etutor_admission_enrollment;
+-- The deferred V042 check can execute at commit under a restricted runtime login.
+-- Its owner only needs the scoped SELECT grant on enrollment.
+ALTER FUNCTION admission.require_committed_enrollment_link() SECURITY DEFINER;
+ALTER FUNCTION admission.require_committed_enrollment_link() OWNER TO etutor_admission_enrollment;
+REVOKE ALL ON FUNCTION admission.require_committed_enrollment_link() FROM PUBLIC;
 REVOKE CREATE ON SCHEMA admission FROM etutor_admission_enrollment;
 REVOKE ALL ON FUNCTION admission.lock_approved_application(uuid,uuid,uuid,uuid,bigint),
     admission.reserve_application_seat(uuid,uuid,uuid,bigint),
