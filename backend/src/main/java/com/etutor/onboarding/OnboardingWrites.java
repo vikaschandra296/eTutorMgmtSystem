@@ -170,7 +170,7 @@ public class OnboardingWrites {
 
     public Created createGroup(Authentication auth, String key, UUID branch, UUID year, UUID program,
             String code, int capacity) {
-        return execute(auth, key, "academic.group.create", List.of(branch, year, program, code, capacity),
+        return executeForBranch(auth, key, "academic.group.create", List.of(branch, year, program, code, capacity),
             Created.class, 201, (tenant, member) -> {
                 UUID id = UUID.randomUUID();
                 int inserted = jdbc.update("""
@@ -189,11 +189,12 @@ public class OnboardingWrites {
 
     public <T> T execute(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
             int status, BiFunction<UUID, UUID, T> create, java.util.function.Function<T, UUID> resultId) {
-        return execute(auth, key, permission, input, resultType, status, create, resultId, null);
+        return execute(auth, key, permission, input, resultType, status, create, resultId, null, permission);
     }
 
-    private <T> T execute(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
+    public <T> T executeForBranch(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
             int status, BiFunction<UUID, UUID, T> create, java.util.function.Function<T, UUID> resultId, UUID branch) {
+        java.util.Objects.requireNonNull(branch, "Branch scope is required");
         return execute(auth, key, permission, input, resultType, status, create, resultId, branch, permission);
     }
 
