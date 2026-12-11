@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Administrator onboarding
   version: 0.1.0
-  description: Creates a durable pending administrator invitation. A separate operation accepts the invitation. Delivery is handled separately.
+  description: Creates a durable pending administrator invitation. A separate operation accepts the invitation. Invitation creation and reissue queue a delivery request.
 paths:
   /v1/institution/admin-invitations:
     post:
@@ -123,6 +123,70 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: Invitation or membership ineligible, or administrator role unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/institution/admin-invitations/{invitationId}/reissue:
+    post:
+      operationId: reissueExpiredAdministratorInvitation
+      description: Requires an active tenant membership with administrator invitation permission. Rotates an expired pending institution invitation without changing its recipient and queues delivery. The previous identifier can no longer be used. The same idempotency key and invitation replay the original replacement.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        '202':
+          description: Replacement invitation issued or replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitationId, status]
+                properties:
+                  invitationId:
+                    type: string
+                    format: uuid
+                  status:
+                    const: PENDING
+        '400':
+          description: Invalid invitation identifier or idempotency key
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Administrator invitation permission required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Invitation unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Invitation is ineligible for reissue or idempotency conflict
           content:
             application/problem+json:
               schema:

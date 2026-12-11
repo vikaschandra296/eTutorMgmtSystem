@@ -99,6 +99,22 @@ public class OnboardingWrites {
         }, Invitation::invitationId);
     }
 
+    public Invitation reissueInvitation(Authentication auth, String key, UUID invitation) {
+        return execute(auth, key, "iam.admin.invite", List.of(invitation), Invitation.class, 202,
+            (tenant, member) -> {
+                try {
+                    return new Invitation(jdbc.queryForObject("SELECT iam.reissue_expired_admin_invitation(?)",
+                        UUID.class, invitation), "PENDING");
+                } catch (RuntimeException failure) {
+                    throw switch (sqlState(failure)) {
+                        case "P0002" -> unavailable();
+                        case "23514" -> conflict();
+                        default -> failure;
+                    };
+                }
+            }, Invitation::invitationId, null, "iam.admin.invite.reissue");
+    }
+
     public record Acceptance(UUID membershipId, String status) {}
 
     public Acceptance acceptInvitation(Authentication authentication, UUID invitation) {
@@ -178,6 +194,12 @@ public class OnboardingWrites {
 
     private <T> T execute(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
             int status, BiFunction<UUID, UUID, T> create, java.util.function.Function<T, UUID> resultId, UUID branch) {
+        return execute(auth, key, permission, input, resultType, status, create, resultId, branch, permission);
+    }
+
+    private <T> T execute(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
+            int status, BiFunction<UUID, UUID, T> create, java.util.function.Function<T, UUID> resultId,
+            UUID branch, String operation) {
         var actor = actors.resolve(auth);
         UUID tenant = actors.tenantId(auth);
         byte[] fingerprint = hash(input);
@@ -206,7 +228,7 @@ public class OnboardingWrites {
                     int claimed = jdbc.update("""
                         INSERT INTO integration.idempotency_request (tenant_id,actor_id,operation,idempotency_key,request_hash)
                         VALUES (?,?,?,?,?) ON CONFLICT (tenant_id,actor_id,operation,idempotency_key) DO NOTHING
-                        """, tenant, member, permission, key, fingerprint);
+                        """, tenant, member, operation, key, fingerprint);
                     if (claimed == 0) {
                         return jdbc.query("""
                             SELECT response_body::text FROM integration.idempotency_request
@@ -217,7 +239,7 @@ public class OnboardingWrites {
                                     throw conflict();
                                 }
                                 return decode(rows.getString(1), resultType);
-                            }, tenant, member, permission, key, fingerprint);
+                            }, tenant, member, operation, key, fingerprint);
                     }
                     T result = create.apply(tenant, member);
                     int completed = jdbc.update("""
@@ -225,7 +247,7 @@ public class OnboardingWrites {
                         SET status='COMPLETED', resource_id=?, response_status=?, completed_at=clock_timestamp(),
                             response_body=CAST(? AS jsonb)
                         WHERE tenant_id=? AND actor_id=? AND operation=? AND idempotency_key=? AND status='IN_PROGRESS'
-                        """, resultId.apply(result), status, encode(result), tenant, member, permission, key);
+                        """, resultId.apply(result), status, encode(result), tenant, member, operation, key);
                     if (completed != 1) {
                         throw new IllegalStateException("Setup replay record was not completed");
                     }

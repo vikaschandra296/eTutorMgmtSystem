@@ -44,8 +44,8 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 47
-          for version in $(seq -w 1 47); do
+          test "${#files[@]}" -eq 48
+          for version in $(seq -w 1 48); do
             matches=(docs/04-database/DB_MIGRATIONS/V0${version}__*.sql)
             test "${#matches[@]}" -eq 1
           done
@@ -92,7 +92,7 @@ jobs:
             test -f "$file"
             psql -X -v ON_ERROR_STOP=1 -f "$file" 2>&1 | tee "validation-logs/V${version}.log"
           done
-          echo '47 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
+          echo '48 migrations applied; V018-V035 behavioral suites executed. Reconstructed foundation checks run separately; original V001-V017 suites remain unavailable.' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify financial allocation index
         shell: bash
         run: |

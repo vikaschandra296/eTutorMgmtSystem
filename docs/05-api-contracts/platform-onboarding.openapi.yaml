@@ -137,7 +137,7 @@ paths:
   /v1/platform/tenants/{tenantId}/first-admin-invitation:
     post:
       operationId: bootstrapFirstAdministrator
-      description: Requires a separately authorized platform actor and an active tenant with no memberships. Creates a single first-admin invitation. Repeating the same recipient for the active tenant returns the original invitation ID, including after acceptance. Invitees use the administrator invitation acceptance endpoint.
+      description: Requires a separately authorized platform actor and an active tenant with no memberships. Creates a single first-admin invitation. Repeating the same recipient returns the current invitation ID. If the pending invitation has expired, the operation rotates the ID and queues delivery. Invitees use the administrator invitation acceptance endpoint.
       security:
         - bearerAuth: []
       parameters:
