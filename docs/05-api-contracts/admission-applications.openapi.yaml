@@ -198,6 +198,70 @@ paths:
           $ref: '#/components/responses/ApplicationUnavailable'
         '409':
           $ref: '#/components/responses/TransitionConflict'
+  /v1/admissions/applications/{applicationId}/seat-reservation:
+    post:
+      operationId: reserveAdmissionSeat
+      description: Requires admission.application.reserve and a branch grant. Holds a seat for 30 minutes for an approved application at the expected version. A nonexpired hold retains its expiration. A new idempotency key can renew an expired hold if capacity is available. An identical authorized retry returns the original response.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/TransitionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Transition'
+      responses:
+        '200':
+          description: Operation applied or original result replayed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeatReservation'
+        '400':
+          $ref: '#/components/responses/InvalidTransition'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/PermissionRequired'
+        '404':
+          $ref: '#/components/responses/ApplicationUnavailable'
+        '409':
+          $ref: '#/components/responses/SeatConflict'
+  /v1/admissions/applications/{applicationId}/enrollment:
+    post:
+      operationId: startApprovedApplicationEnrollment
+      description: Requires admission.application.enroll, a branch grant and an unexpired hold. Creates a student for the supplied unique student number and converts the hold into an active enrollment. The application stays ENROLLING until fee initialization is acknowledged. An identical authorized retry returns the original response.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/TransitionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollmentInput'
+      responses:
+        '202':
+          description: Operation applied or original result replayed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdmissionEnrollment'
+        '400':
+          $ref: '#/components/responses/InvalidTransition'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/PermissionRequired'
+        '404':
+          $ref: '#/components/responses/ApplicationUnavailable'
+        '409':
+          $ref: '#/components/responses/SeatConflict'
 components:
   securitySchemes:
     bearerAuth:
@@ -251,6 +315,12 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    SeatConflict:
+      description: Stale application version, invalid status, unavailable seat, missing or expired hold, duplicate student number, or idempotency conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
   schemas:
     Transition:
       type: object
@@ -275,6 +345,58 @@ components:
         status:
           type: string
           enum: [SUBMITTED, REVIEW, APPROVED]
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+    SeatReservation:
+      type: object
+      required: [applicationId, status, expiresAt]
+      properties:
+        applicationId:
+          type: string
+          format: uuid
+        status:
+          const: HELD
+        expiresAt:
+          type: string
+          format: date-time
+    EnrollmentInput:
+      type: object
+      additionalProperties: false
+      required: [branchId, expectedVersion, studentNo, startsOn]
+      properties:
+        branchId:
+          type: string
+          format: uuid
+        expectedVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9223372036854775806
+        studentNo:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '\S'
+        startsOn:
+          type: string
+          format: date
+    AdmissionEnrollment:
+      type: object
+      required: [applicationId, enrollmentId, studentId, status, version]
+      properties:
+        applicationId:
+          type: string
+          format: uuid
+        enrollmentId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        status:
+          const: ENROLLING
         version:
           type: integer
           format: int64

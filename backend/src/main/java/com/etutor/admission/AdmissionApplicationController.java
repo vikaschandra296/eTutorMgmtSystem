@@ -3,6 +3,8 @@ package com.etutor.admission;
 import com.etutor.admission.AdmissionApplicationCommands.Decision;
 import com.etutor.shared.validation.ValidIdempotencyKey;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -53,15 +55,48 @@ public class AdmissionApplicationController {
         return transition(actor, applicationId, key, body, Decision.APPROVE);
     }
 
+    @PostMapping(path = "/v1/admissions/applications/{applicationId}/seat-reservation", consumes = "application/json")
+    public AdmissionApplicationCommands.Reservation reserve(Authentication actor, @PathVariable String applicationId,
+            @RequestHeader("Idempotency-Key") @ValidIdempotencyKey String key, @RequestBody JsonNode body) {
+        long version = expectedVersion(body, 2);
+        return commands.reserve(actor, key, uuid(body, "branchId"), uuid(applicationId), version);
+    }
+
+    @PostMapping(path = "/v1/admissions/applications/{applicationId}/enrollment", consumes = "application/json")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public AdmissionApplicationCommands.Enrollment enroll(Authentication actor, @PathVariable String applicationId,
+            @RequestHeader("Idempotency-Key") @ValidIdempotencyKey String key, @RequestBody JsonNode body) {
+        long version = expectedVersion(body, 4);
+        return commands.enroll(actor, key, uuid(body, "branchId"), uuid(applicationId), version,
+            text(body, "studentNo", 64), date(body, "startsOn"));
+    }
+
     private AdmissionApplicationCommands.Transitioned transition(Authentication actor, String applicationId,
             String key, JsonNode body, Decision decision) {
+        long version = expectedVersion(body, 2);
+        return commands.transition(actor, key, uuid(body, "branchId"), uuid(applicationId), version, decision);
+    }
+
+    private static long expectedVersion(JsonNode body, int fieldCount) {
         var version = body.path("expectedVersion");
-        if (!body.isObject() || body.size() != 2 || !version.isIntegralNumber()
+        if (!body.isObject() || body.size() != fieldCount || !version.isIntegralNumber()
                 || !version.canConvertToLong() || version.longValue() < 0 || version.longValue() == Long.MAX_VALUE) {
             throw invalid();
         }
-        return commands.transition(actor, key, uuid(body, "branchId"), uuid(applicationId),
-            version.longValue(), decision);
+        return version.longValue();
+    }
+
+    private static LocalDate date(JsonNode body, String field) {
+        String value = text(body, field, 10);
+        try {
+            var date = LocalDate.parse(value);
+            if (date.getYear() > 0 && value.equals(date.toString())) {
+                return date;
+            }
+        } catch (DateTimeParseException malformed) {
+            throw invalid();
+        }
+        throw invalid();
     }
 
     private static UUID uuid(JsonNode body, String field) {

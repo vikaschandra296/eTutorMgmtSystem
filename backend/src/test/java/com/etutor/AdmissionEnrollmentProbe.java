@@ -1,0 +1,151 @@
+package com.etutor;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static com.etutor.OnboardingProbe.assertStatus;
+import static com.etutor.OnboardingProbe.create;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class AdmissionEnrollmentProbe {
+    private static final String APPLICATIONS = "v1/admissions/applications";
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    static void verify(JdbcTemplate admin, DriverManagerDataSource source, String role, HttpClient client, String base,
+            String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group, UUID first) throws Exception {
+        var approved = Map.of("branchId", branch, "expectedVersion", 3);
+        String firstHold = path(first, "seat-reservation");
+        assertStatus(403, client, base, firstHold, firstAdmin, "no-permission", approved);
+        admin.update("""
+            INSERT INTO iam.role_permission (tenant_id,role_id,permission_code)
+            SELECT r.tenant_id,r.id,p.permission FROM iam.role r CROSS JOIN (VALUES
+                ('admission.application.reserve'),('admission.application.enroll')
+            ) AS p(permission) WHERE r.tenant_id=? AND r.code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(404, client, base, firstHold, otherTenant, "other-tenant", approved);
+        UUID wrongBranch = admin.queryForObject("""
+            SELECT id FROM institution.branch WHERE tenant_id=? AND code='SECOND'
+            """, UUID.class, tenant);
+        assertStatus(404, client, base, firstHold, firstAdmin, "other-branch",
+            Map.of("branchId", wrongBranch, "expectedVersion", 3));
+        var enrollment = Map.of("branchId", branch, "expectedVersion", 3,
+            "studentNo", "FIRST-STUDENT", "startsOn", "2029-01-05");
+        assertStatus(409, client, base, path(first, "enrollment"), firstAdmin, "no-seat", enrollment);
+
+        var capacity = Map.of("capacity", 1, "expectedCapacity", 11, "expectedRevision", 1);
+        assertStatus(200, client, base, "PATCH", "v1/academic/learning-groups/" + group + "/capacity",
+            firstAdmin, "reduce-to-one", capacity);
+        var draft = create(201, client, base, APPLICATIONS, firstAdmin, "race-create",
+            Map.of("branchId", branch, "groupId", group, "applicationNo", "RACE-SECOND", "applicantName", "Second applicant"));
+        UUID second = UUID.fromString(draft.required("id").asText());
+        assertStatus(409, client, base, path(second, "seat-reservation"), firstAdmin, "draft-hold",
+            Map.of("branchId", branch, "expectedVersion", 0));
+        assertStatus(200, client, base, path(second, "submission"), firstAdmin, "race-submit",
+            Map.of("branchId", branch, "expectedVersion", 0));
+        assertStatus(200, client, base, path(second, "review"), firstAdmin, "race-review",
+            Map.of("branchId", branch, "expectedVersion", 1));
+        assertStatus(200, client, base, path(second, "approval"), firstAdmin, "race-approve",
+            Map.of("branchId", branch, "expectedVersion", 2));
+
+        HttpResponse<String> firstResult;
+        HttpResponse<String> secondResult;
+        try (var blocker = source.getConnection()) {
+            blocker.setAutoCommit(false);
+            try (var lock = blocker.prepareStatement("SELECT id FROM academic.learning_group WHERE tenant_id=? AND id=? FOR NO KEY UPDATE")) {
+                lock.setObject(1, tenant);
+                lock.setObject(2, group);
+                lock.executeQuery().close();
+            }
+            var pendingFirst = client.sendAsync(reserveRequest(base, first, firstAdmin, approved), HttpResponse.BodyHandlers.ofString());
+            var pendingSecond = client.sendAsync(reserveRequest(base, second, firstAdmin, approved), HttpResponse.BodyHandlers.ofString());
+            awaitBothBlocked(admin, role);
+            blocker.commit();
+            firstResult = pendingFirst.get(25, TimeUnit.SECONDS);
+            secondResult = pendingSecond.get(25, TimeUnit.SECONDS);
+        }
+        assertEquals(List.of(200, 409), List.of(firstResult.statusCode(), secondResult.statusCode()).stream().sorted().toList(),
+            () -> firstResult.body() + " / " + secondResult.body());
+        UUID winner = firstResult.statusCode() == 200 ? first : second;
+        UUID loser = winner.equals(first) ? second : first;
+        var originalHold = JSON.readTree((winner.equals(first) ? firstResult : secondResult).body());
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM admission.seat_reservation WHERE tenant_id=? AND group_id=? AND status='HELD'
+            """, Integer.class, tenant, group));
+        assertEquals(originalHold, assertStatus(200, client, base, path(winner, "seat-reservation"), firstAdmin,
+            "race-" + winner, approved));
+
+        String conversion = path(winner, "enrollment");
+        assertStatus(404, client, base, conversion, otherTenant, "other-tenant", enrollment);
+        assertStatus(404, client, base, conversion, firstAdmin, "other-branch",
+            Map.of("branchId", wrongBranch, "expectedVersion", 3, "studentNo", "FIRST-STUDENT", "startsOn", "2029-01-05"));
+        new TransactionTemplate(new DataSourceTransactionManager(source)).executeWithoutResult(status -> {
+            admin.queryForObject("SELECT set_config('app.tenant_id', ?, true)", String.class, tenant.toString());
+            admin.update("""
+                UPDATE admission.seat_reservation SET expires_at=clock_timestamp()-interval '1 minute'
+                WHERE tenant_id=? AND application_id=?
+                """, tenant, winner);
+        });
+        assertStatus(409, client, base, conversion, firstAdmin, "enroll", enrollment);
+        var renewed = create(200, client, base, path(winner, "seat-reservation"), firstAdmin, "renewal", approved);
+        assertTrue(OffsetDateTime.parse(renewed.required("expiresAt").asText())
+            .isAfter(OffsetDateTime.parse(originalHold.required("expiresAt").asText())));
+
+        var enrolled = create(202, client, base, conversion, firstAdmin, "enroll", enrollment);
+        UUID enrollmentId = UUID.fromString(enrolled.required("enrollmentId").asText());
+        assertEquals("ENROLLING", enrolled.required("status").asText());
+        assertEquals(4, enrolled.required("version").longValue());
+        assertStatus(409, client, base, conversion, firstAdmin, "duplicate-enrollment", enrollment);
+        assertStatus(409, client, base, path(loser, "seat-reservation"), firstAdmin, "after-enrollment", approved);
+        assertEquals("COMMITTED", admin.queryForObject("""
+            SELECT status FROM admission.seat_reservation WHERE tenant_id=? AND application_id=?
+            """, String.class, tenant, winner));
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM student.enrollment WHERE tenant_id=? AND id=? AND application_id=? AND status='ACTIVE'
+            """, Integer.class, tenant, enrollmentId, winner));
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM integration.outbox WHERE tenant_id=? AND aggregate_id=?
+              AND event_type='EnrollmentFeeInitializationRequested' AND aggregate_version=4
+              AND payload->>'enrollmentId'=?
+            """, Integer.class, tenant, winner, enrollmentId.toString()));
+    }
+
+    private static String path(UUID application, String action) {
+        return APPLICATIONS + "/" + application + "/" + action;
+    }
+
+    private static HttpRequest reserveRequest(String base, UUID application, String bearer, Map<String, ?> body)
+            throws Exception {
+        return HttpRequest.newBuilder(URI.create(base + path(application, "seat-reservation"))).timeout(Duration.ofSeconds(40))
+            .header("Authorization", "Bearer " + bearer).header("Content-Type", "application/json")
+            .header("Idempotency-Key", "race-" + application).POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
+            .build();
+    }
+
+    private static void awaitBothBlocked(JdbcTemplate admin, String role) throws InterruptedException {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < until) {
+            int blocked = admin.queryForObject("""
+                SELECT count(*) FROM pg_stat_activity
+                WHERE usename=? AND wait_event_type='Lock' AND query LIKE '%admission.reserve_application_seat%'
+                """, Integer.class, role);
+            if (blocked == 2) {
+                return;
+            }
+            Thread.sleep(30);
+        }
+        fail("Both HTTP seat reservation transactions must overlap while waiting on the same group");
+    }
+}
