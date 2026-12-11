@@ -38,4 +38,17 @@ First-admin bootstrap requires V047 and runtime `EXECUTE` on `platform.bootstrap
 
 Invitation dispatch requires V048. Creation and reissue enqueue `AdminInvitationDeliveryRequested` in the same transaction. Grant the app `EXECUTE` on `iam.reissue_expired_admin_invitation(uuid)`. An authorized institution admin can reissue an expired pending invitation through the reissue API. A platform operator reissues an expired first-admin invitation by repeating bootstrap for the same recipient. Reissue rotates the identifier, invalidating the old acceptance link.
 
-Grant the notification consumer `USAGE` on `iam` and `EXECUTE` on `iam.pending_admin_invitation_email(uuid)`. Resolve the recipient in a transaction scoped to the event tenant. A null result means the invitation is expired, superseded, accepted, unavailable or belongs to an inactive tenant. The relay and email provider must use the event ID to deduplicate submissions. V048 provides the durable queue and recipient lookup. The notification relay, email provider and acceptance-page URL still need deployment configuration and integration.
+Grant the notification consumer `USAGE` on `iam` and `EXECUTE` on `iam.pending_admin_invitation_email(uuid)`. Resolve the recipient in a transaction scoped to the event tenant. A null result means the invitation is expired, superseded, accepted, unavailable or belongs to an inactive tenant. V048 provides the durable queue and recipient lookup.
+
+V049 adds the invitation email relay. Configure the following on an instance running the `runtime-db` profile:
+
+| Environment variable | Value |
+|---|---|
+| `ETUTOR_INVITATION_EMAIL_ENABLED` | Set to `true` on the relay instance |
+| `ETUTOR_INVITATION_EMAIL_RESEND_API_KEY` | Resend sending key from the deployment secret store |
+| `ETUTOR_INVITATION_EMAIL_SENDER` | Verified sender address or display name and address |
+| `ETUTOR_INVITATION_EMAIL_ACCEPTANCE_URL` | HTTPS acceptance page URL without a query string or fragment |
+
+Grant the relay login `USAGE` on `integration` and `EXECUTE` on `integration.claim_invitation_email()`, `integration.invitation_email_recipient(uuid,uuid,uuid)` and `integration.finish_invitation_email(uuid,uuid,uuid,text)`. The relay adds `tenantId` and `invitationId` to the URL. The configured page signs in the recipient and calls the existing invitation acceptance API. Keep the sender and acceptance URL stable during retries.
+
+The relay uses short database leases to share work across instances and sends outside the transaction. It supplies a stable event-scoped Resend idempotency key, caps attempts at six, and stops automatic recovery 12 hours after the first claim. Resend retains idempotency keys for 24 hours. `SENT` means the provider accepted the request. `SKIPPED` identifies an invitation that could no longer be dispatched. Review `FAILED` rows before any manual recovery because an earlier provider response may have been lost. This relay consumes invitation email events directly from the outbox. Any later Kafka relay may publish those events for observers, while the database relay remains the sole sender.

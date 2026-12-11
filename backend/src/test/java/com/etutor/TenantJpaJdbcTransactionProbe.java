@@ -245,6 +245,8 @@ final class TenantJpaJdbcTransactionProbe {
                 invitationToken(new RSASSASigner(trusted.getPrivate()), b, "different@example.invalid"),
                 invitationToken(new RSASSASigner(trusted.getPrivate()), a, "admin@example.invalid"),
                 new RSASSASigner(trusted.getPrivate()));
+            InvitationEmailRelayProbe.verify(url, migrationUser, migrationPassword, ROLE, b,
+                context.getBean(JdbcTemplate.class), context.getBean(JpaTransactionManager.class));
             var runner = context.getBean(TenantTransactionRunner.class);
             var repository = context.getBean(BranchRepository.class);
             var tenantA = new VerifiedTenantContext(a, UUID.randomUUID(),
