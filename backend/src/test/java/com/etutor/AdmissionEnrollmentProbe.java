@@ -24,7 +24,7 @@ final class AdmissionEnrollmentProbe {
     private static final String APPLICATIONS = "v1/admissions/applications";
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    static void verify(JdbcTemplate admin, DriverManagerDataSource source, String role, HttpClient client, String base,
+    static void verify(JdbcTemplate admin, DriverManagerDataSource source, HttpClient client, String base,
             String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group, UUID first, String checker) throws Exception {
         var approved = Map.of("branchId", branch, "expectedVersion", 3);
         String firstHold = path(first, "seat-reservation");
@@ -71,7 +71,7 @@ final class AdmissionEnrollmentProbe {
             }
             var pendingFirst = client.sendAsync(reserveRequest(base, first, firstAdmin, approved), HttpResponse.BodyHandlers.ofString());
             var pendingSecond = client.sendAsync(reserveRequest(base, second, firstAdmin, approved), HttpResponse.BodyHandlers.ofString());
-            awaitBothBlocked(admin, role);
+            awaitBothBlocked(admin, "admission.reserve_application_seat");
             blocker.commit();
             firstResult = pendingFirst.get(25, TimeUnit.SECONDS);
             secondResult = pendingSecond.get(25, TimeUnit.SECONDS);
@@ -291,6 +291,152 @@ final class AdmissionEnrollmentProbe {
             """, Integer.class, tenant, payment));
         assertEquals(0, admin.queryForObject("SELECT count(*) FROM finance.allocation WHERE tenant_id=? AND payment_id=?",
             Integer.class, tenant, payment));
+        verifyCashAllocation(admin, client, base, maker, otherTenant, checkerToken, tenant, branch, wrongBranch,
+            payment, liabilities, checker, checkerRole);
+    }
+
+    private static void verifyCashAllocation(JdbcTemplate admin, HttpClient client, String base, String maker,
+            String otherTenant, String checkerToken, UUID tenant, UUID branch, UUID wrongBranch, UUID payment,
+            UUID originalLiability, UUID checker, UUID checkerRole) throws Exception {
+        String allocate = "v1/finance/offline-collections/" + payment + "/allocation-requests";
+        List<UUID> demands = admin.queryForList("""
+            SELECT d.id FROM finance.demand d JOIN finance.payment p
+              ON p.tenant_id=d.tenant_id AND p.account_id=d.account_id
+            WHERE p.tenant_id=? AND p.id=? ORDER BY d.due_on
+            """, UUID.class, tenant, payment);
+        var request = Map.of("branchId", branch, "demandId", demands.getFirst(), "amount", "125.25",
+            "effectiveOn", "2029-02-02");
+        assertStatus(401, client, base, allocate, null, "allocation", request);
+        assertStatus(403, client, base, allocate, maker, "allocation", request);
+        admin.update("""
+            INSERT INTO iam.role_permission (tenant_id,role_id,permission_code)
+            SELECT r.tenant_id,r.id,p.code FROM iam.role r
+            CROSS JOIN (VALUES ('finance.offline_collection.allocate'),('finance.offline_collection.approve_allocation')) p(code)
+            WHERE r.tenant_id=? AND r.code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(404, client, base, allocate, otherTenant, "allocation", request);
+        assertStatus(404, client, base, allocate, maker, "allocation", Map.of(
+            "branchId", wrongBranch, "demandId", demands.getFirst(), "amount", "125.25", "effectiveOn", "2029-02-02"));
+        assertStatus(404, client, base, allocate, maker, "allocation", Map.of(
+            "branchId", branch, "demandId", UUID.randomUUID(), "amount", "125.25", "effectiveOn", "2029-02-02"));
+        assertStatus(409, client, base, allocate, maker, "allocation", Map.of(
+            "branchId", branch, "demandId", demands.getFirst(), "amount", "125.2501", "effectiveOn", "2029-02-02"));
+        assertStatus(409, client, base, allocate, maker, "allocation", Map.of(
+            "branchId", branch, "demandId", demands.getFirst(), "amount", "125.25", "effectiveOn", "2029-01-31"));
+        var pending = create(202, client, base, allocate, maker, "allocation", request);
+        assertEquals("PENDING", pending.required("status").asText());
+        assertEquals("125.2500", pending.required("amount").asText());
+        assertEquals(pending, assertStatus(202, client, base, allocate, maker, "allocation", Map.of(
+            "branchId", branch, "demandId", demands.getFirst(), "amount", "125.2500", "effectiveOn", "2029-02-02")));
+        assertStatus(409, client, base, allocate, maker, "allocation", Map.of(
+            "branchId", branch, "demandId", demands.getFirst(), "amount", "125.24", "effectiveOn", "2029-02-02"));
+
+        var secondPending = create(202, client, base, allocate, maker, "allocation-2", Map.of(
+            "branchId", branch, "demandId", demands.getLast(), "amount", "125.25", "effectiveOn", "2029-02-02"));
+        String approval = "v1/finance/offline-collections/allocation-requests/";
+        String firstApproval = approval + pending.required("requestId").asText() + "/approval";
+        String secondApproval = approval + secondPending.required("requestId").asText() + "/approval";
+        var approvalBody = Map.of("branchId", branch);
+        assertStatus(403, client, base, firstApproval, checkerToken, "first-allocation-approval", approvalBody);
+        admin.update("INSERT INTO iam.role_permission VALUES (?,?,'finance.offline_collection.approve_allocation')",
+            tenant, checkerRole);
+        assertStatus(403, client, base, firstApproval, maker, "first-allocation-approval", approvalBody);
+        assertStatus(404, client, base, firstApproval, otherTenant, "first-allocation-approval", approvalBody);
+        assertStatus(404, client, base, firstApproval, checkerToken, "first-allocation-approval", Map.of("branchId", wrongBranch));
+        assertStatus(409, client, base, firstApproval, checkerToken, "first-allocation-approval", approvalBody);
+        assertEquals(0, admin.queryForObject("SELECT count(*) FROM finance.allocation WHERE tenant_id=? AND payment_id=?",
+            Integer.class, tenant, payment));
+
+        UUID revenue = UUID.randomUUID(), newLiability = UUID.randomUUID();
+        admin.update("""
+            INSERT INTO finance.ledger_account VALUES (?,?,'TUITION','Tuition','REVENUE','INR'),
+                (?,?,'NEW-UNAPPLIED','New unapplied collections','LIABILITY','INR')
+            """, tenant, revenue, tenant, newLiability);
+        admin.update("""
+            INSERT INTO finance.offline_cash_allocation_config
+            SELECT tenant_id,?,id,'INR',? FROM finance.fee_head WHERE tenant_id=? AND code='TUITION'
+            """, branch, newLiability, tenant);
+        assertStatus(409, client, base, firstApproval, checkerToken, "first-allocation-approval", approvalBody);
+        admin.update("UPDATE finance.offline_cash_allocation_config SET ledger_account_id=? WHERE tenant_id=? AND branch_id=?",
+            revenue, tenant, branch);
+        admin.update("UPDATE finance.offline_cash_posting_config SET unapplied_account_id=? WHERE tenant_id=? AND branch_id=?",
+            newLiability, tenant, branch);
+
+        admin.execute("""
+            REVOKE INSERT (tenant_id,journal_id,line_no,account_id,currency,debit,credit)
+            ON finance.journal_line FROM etutor_cash_allocator
+            """);
+        try {
+            assertStatus(403, client, base, firstApproval, checkerToken, "first-allocation-approval", approvalBody);
+            assertEquals(0, admin.queryForObject("SELECT count(*) FROM finance.allocation WHERE tenant_id=? AND payment_id=?",
+                Integer.class, tenant, payment));
+        } finally {
+            admin.execute("""
+                GRANT INSERT (tenant_id,journal_id,line_no,account_id,currency,debit,credit)
+                ON finance.journal_line TO etutor_cash_allocator
+                """);
+        }
+
+        HttpResponse<String> firstResult;
+        HttpResponse<String> secondResult;
+        try (var blocker = java.util.Objects.requireNonNull(admin.getDataSource()).getConnection()) {
+            blocker.setAutoCommit(false);
+            try (var lock = blocker.prepareStatement("""
+                SELECT f.id FROM finance.fee_account f JOIN finance.payment p
+                  ON p.tenant_id=f.tenant_id AND p.account_id=f.id
+                WHERE p.tenant_id=? AND p.id=? FOR UPDATE OF f
+                """)) {
+                lock.setObject(1, tenant);
+                lock.setObject(2, payment);
+                lock.executeQuery().close();
+            }
+            var first = client.sendAsync(allocationApproval(base, firstApproval, checkerToken, "first-allocation-approval", approvalBody),
+                HttpResponse.BodyHandlers.ofString());
+            var second = client.sendAsync(allocationApproval(base, secondApproval, checkerToken, "second-allocation-approval", approvalBody),
+                HttpResponse.BodyHandlers.ofString());
+            awaitBothBlocked(admin, "finance.approve_offline_cash_allocation");
+            blocker.commit();
+            firstResult = first.get(25, TimeUnit.SECONDS);
+            secondResult = second.get(25, TimeUnit.SECONDS);
+        }
+        assertEquals(List.of(200, 409), java.util.stream.Stream.of(firstResult.statusCode(), secondResult.statusCode()).sorted().toList(),
+            () -> firstResult.body() + " / " + secondResult.body());
+        boolean firstWon = firstResult.statusCode() == 200;
+        String winningPath = firstWon ? firstApproval : secondApproval;
+        String winningKey = firstWon ? "first-allocation-approval" : "second-allocation-approval";
+        var posted = JSON.readTree((firstWon ? firstResult : secondResult).body());
+        assertEquals(posted, assertStatus(200, client, base, winningPath, checkerToken, winningKey, approvalBody));
+        assertStatus(409, client, base, winningPath, checkerToken, "repeat-approved-allocation", approvalBody);
+
+        UUID journal = UUID.fromString(posted.required("journalId").asText());
+        UUID demand = firstWon ? demands.getFirst() : demands.getLast();
+        assertEquals("POSTED", posted.required("status").asText());
+        assertEquals(demand.toString(), posted.required("demandId").asText());
+        assertEquals(List.of(originalLiability + "=125.2500/0.0000", revenue + "=0.0000/125.2500"), admin.queryForList("""
+            SELECT account_id::text||'='||debit::text||'/'||credit::text FROM finance.journal_line
+            WHERE tenant_id=? AND journal_id=? ORDER BY line_no
+            """, String.class, tenant, journal));
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM finance.allocation a
+            JOIN finance.offline_cash_allocation_request r
+              ON r.tenant_id=a.tenant_id AND r.payment_id=a.payment_id AND r.demand_id=a.demand_id
+            JOIN finance.journal j ON j.tenant_id=r.tenant_id AND j.id=r.journal_id
+            WHERE a.tenant_id=? AND a.payment_id=? AND a.demand_id=? AND a.amount=125.2500
+              AND j.id=? AND j.status='POSTED' AND j.posted_by=? AND j.created_by=r.requested_by
+              AND j.effective_on=DATE '2029-02-02' AND r.approved_by=j.posted_by
+            """, Integer.class, tenant, payment, demand, journal, checker));
+        assertEquals(1, admin.queryForObject("SELECT count(*) FROM finance.allocation WHERE tenant_id=? AND payment_id=?",
+            Integer.class, tenant, payment));
+        assertEquals(1, admin.queryForObject("SELECT count(*) FROM finance.receipt WHERE tenant_id=? AND payment_id=?",
+            Integer.class, tenant, payment));
+    }
+
+    private static HttpRequest allocationApproval(String base, String action, String bearer, String key, Map<String, ?> body)
+            throws Exception {
+        return HttpRequest.newBuilder(URI.create(base + action)).timeout(Duration.ofSeconds(40))
+            .header("Authorization", "Bearer " + bearer).header("Content-Type", "application/json")
+            .header("Idempotency-Key", key).POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
+            .build();
     }
 
     private static String path(UUID application, String action) {
@@ -305,18 +451,18 @@ final class AdmissionEnrollmentProbe {
             .build();
     }
 
-    private static void awaitBothBlocked(JdbcTemplate admin, String role) throws InterruptedException {
+    private static void awaitBothBlocked(JdbcTemplate admin, String function) throws InterruptedException {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (System.nanoTime() < until) {
             int blocked = admin.queryForObject("""
                 SELECT count(*) FROM pg_stat_activity
-                WHERE usename=? AND wait_event_type='Lock' AND query LIKE '%admission.reserve_application_seat%'
-                """, Integer.class, role);
+                WHERE wait_event_type='Lock' AND query LIKE ?
+                """, Integer.class, "%" + function + "%");
             if (blocked == 2) {
                 return;
             }
             Thread.sleep(30);
         }
-        fail("Both HTTP seat reservation transactions must overlap while waiting on the same group");
+        fail("Both HTTP requests must overlap while waiting on the same database lock");
     }
 }

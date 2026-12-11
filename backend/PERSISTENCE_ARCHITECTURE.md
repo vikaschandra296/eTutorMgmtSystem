@@ -68,3 +68,9 @@ Offline cash collection requests use V053. Grant the runtime login `EXECUTE` on 
 ### Offline cash approval and receipts
 
 Apply V054 and grant runtime `EXECUTE` on `finance.approve_offline_cash(uuid,uuid,uuid,date)`. Assign `finance.offline_collection.approve` to the appropriate checker roles. Configure `finance.offline_cash_posting_config` for each branch and currency using the branch's cash asset and unapplied collections liability account. The checker supplies the effective accounting date. Approval posts a balanced journal, settles the payment, and issues the next tenant-scoped `OFFLINE-CASH-` receipt in one transaction. Use the reserved receipt prefix for this command. The payment remains unapplied until a separate allocation workflow.
+
+### Offline cash allocation
+
+Apply V055 and grant runtime `EXECUTE` on `finance.request_offline_cash_allocation(uuid,uuid,uuid,uuid,numeric,date)` and `finance.approve_offline_cash_allocation(uuid,uuid,uuid)`. Assign `finance.offline_collection.allocate` to requesters and `finance.offline_collection.approve_allocation` to independent reviewers with explicit branch access. Pending requests have no effect on balances. The approver checks the current available cash and outstanding demand, including refunds and scholarship credits, when posting.
+
+Configure `finance.offline_cash_allocation_config` for each branch, fee head and currency before enabling approval. It maps revenue fee heads to revenue accounts and deposit fee heads to dedicated liability accounts. This flow recognizes configured revenue when the cash is applied. Approval debits the unapplied liability account on the original settlement journal and credits the configured destination. The allocation, journal and approval record commit together. Each payment can fund several demands. Each payment and demand pair can have one posted allocation, and the original cash receipt covers the whole payment.

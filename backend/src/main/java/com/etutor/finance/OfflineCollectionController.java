@@ -23,6 +23,9 @@ public class OfflineCollectionController {
     public static final String PATH = "/v1/finance/offline-collections";
     public static final String APPROVAL_PATH = PATH + "/{paymentId}/approval";
 
+    public static final String ALLOCATION_PATH = PATH + "/{paymentId}/allocation-requests";
+    public static final String ALLOCATION_APPROVAL_PATH = PATH + "/allocation-requests/{requestId}/approval";
+
     private final OfflineCollectionCommands commands;
 
     public OfflineCollectionController(OfflineCollectionCommands commands) {
@@ -37,16 +40,10 @@ public class OfflineCollectionController {
             throw invalid();
         }
         String reference = body.path("cashReference").textValue();
-        String decimal = body.path("amount").textValue();
-        if (reference == null || !reference.matches("[A-Za-z0-9][A-Za-z0-9._/-]{0,63}")
-                || decimal == null || !decimal.matches("[0-9]{1,15}(\\.[0-9]{1,4})?")) {
+        if (reference == null || !reference.matches("[A-Za-z0-9][A-Za-z0-9._/-]{0,63}")) {
             throw invalid();
         }
-        BigDecimal amount = new BigDecimal(decimal);
-        if (amount.signum() <= 0) {
-            throw invalid();
-        }
-        return commands.record(actor, key, uuid(body, "branchId"), uuid(body, "feeAccountId"), reference, amount);
+        return commands.record(actor, key, uuid(body, "branchId"), uuid(body, "feeAccountId"), reference, amount(body));
     }
 
     @PostMapping(path = APPROVAL_PATH, consumes = "application/json")
@@ -55,6 +52,42 @@ public class OfflineCollectionController {
         if (!body.isObject() || body.size() != 2) {
             throw invalid();
         }
+        return commands.approve(actor, key, uuid(body, "branchId"), uuid(paymentId), effectiveDate(body));
+    }
+
+    @PostMapping(path = ALLOCATION_PATH, consumes = "application/json")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public OfflineCollectionCommands.PendingAllocation requestAllocation(Authentication actor, @PathVariable String paymentId,
+            @RequestHeader("Idempotency-Key") @ValidIdempotencyKey String key, @RequestBody JsonNode body) {
+        if (!body.isObject() || body.size() != 4) {
+            throw invalid();
+        }
+        return commands.requestAllocation(actor, key, uuid(body, "branchId"), uuid(paymentId),
+            uuid(body, "demandId"), amount(body), effectiveDate(body));
+    }
+
+    @PostMapping(path = ALLOCATION_APPROVAL_PATH, consumes = "application/json")
+    public OfflineCollectionCommands.PostedAllocation approveAllocation(Authentication actor, @PathVariable String requestId,
+            @RequestHeader("Idempotency-Key") @ValidIdempotencyKey String key, @RequestBody JsonNode body) {
+        if (!body.isObject() || body.size() != 1) {
+            throw invalid();
+        }
+        return commands.approveAllocation(actor, key, uuid(body, "branchId"), uuid(requestId));
+    }
+
+    private static BigDecimal amount(JsonNode body) {
+        String decimal = body.path("amount").textValue();
+        if (decimal == null || !decimal.matches("[0-9]{1,15}(\\.[0-9]{1,4})?")) {
+            throw invalid();
+        }
+        BigDecimal amount = new BigDecimal(decimal);
+        if (amount.signum() <= 0) {
+            throw invalid();
+        }
+        return amount.setScale(4);
+    }
+
+    private static LocalDate effectiveDate(JsonNode body) {
         String value = body.path("effectiveOn").textValue();
         if (value == null || value.length() != 10) {
             throw invalid();
@@ -64,7 +97,7 @@ public class OfflineCollectionController {
             if (effectiveOn.getYear() < 1 || !effectiveOn.toString().equals(value)) {
                 throw invalid();
             }
-            return commands.approve(actor, key, uuid(body, "branchId"), uuid(paymentId), effectiveOn);
+            return effectiveOn;
         } catch (DateTimeParseException malformed) {
             throw invalid();
         }
