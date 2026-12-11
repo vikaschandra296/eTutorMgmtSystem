@@ -56,3 +56,5 @@ The relay uses short database leases to share work across instances and sends ou
 ### Draft admission applications
 
 The runtime login needs `USAGE` on `admission` and `INSERT (tenant_id,id,branch_id,group_id,application_no,applicant_name,status)` on `admission.application` in addition to existing academic reads and idempotency grants. Assign `admission.application.create` to the intended tenant roles. Creating a draft requires an explicit grant for its branch and a learning group in that branch. The application number is supplied by the client and is unique per tenant. The response omits applicant name.
+
+Admission decisions require V050 and `EXECUTE` on `admission.transition_application(uuid,uuid,uuid,bigint,text)` for the runtime login. Assign `admission.application.submit`, `admission.application.review`, and `admission.application.approve` to the tenant roles responsible for each step. Every command requires branch access and an expected version. The database function accepts only `DRAFT → SUBMITTED → REVIEW → APPROVED`, and approval and its `AdmissionApproved` event commit together. Seat holds and enrollment use a separate workflow.

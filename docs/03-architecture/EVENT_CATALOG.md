@@ -18,3 +18,5 @@ Envelope: eventId UUID, eventType, schemaVersion, occurredAt UTC, tenantId, aggr
 At-least-once delivery: outbox in same transaction, consumer inbox unique event ID, offset commit after DB commit. Bounded retries with jitter, DLQ and authorized replay. JSON Schema definitions pending Phase 5.
 
 `AdminInvitationDeliveryRequested` v1 carries only `invitationId` in its payload. The event ID is also the invitation ID. Resolve the current recipient immediately before sending, and acknowledge stale events without submitting them to the provider.
+
+`AdmissionApproved` v1 carries `applicationId`, `branchId` and `groupId`. The aggregate version is the application's committed version. The approval transaction records the event for the admission saga.
