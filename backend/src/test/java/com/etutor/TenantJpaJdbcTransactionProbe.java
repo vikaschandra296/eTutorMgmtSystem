@@ -240,7 +240,10 @@ final class TenantJpaJdbcTransactionProbe {
                 token(new RSASSASigner(trusted.getPrivate()), a, AUDIENCE));
             OnboardingProbe.run(url, migrationUser, migrationPassword, ROLE, b, branchId, patchBase,
                 token(new RSASSASigner(trusted.getPrivate()), b, AUDIENCE),
-                token(new RSASSASigner(trusted.getPrivate()), a, AUDIENCE));
+                token(new RSASSASigner(trusted.getPrivate()), a, AUDIENCE),
+                invitationToken(new RSASSASigner(trusted.getPrivate()), b, "admin@example.invalid"),
+                invitationToken(new RSASSASigner(trusted.getPrivate()), b, "different@example.invalid"),
+                invitationToken(new RSASSASigner(trusted.getPrivate()), a, "admin@example.invalid"));
             var runner = context.getBean(TenantTransactionRunner.class);
             var repository = context.getBean(BranchRepository.class);
             var tenantA = new VerifiedTenantContext(a, UUID.randomUUID(),
@@ -327,6 +330,16 @@ final class TenantJpaJdbcTransactionProbe {
     private static String token(RSASSASigner signer, UUID tenant, String audience) throws Exception {
         var claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(audience)
             .subject("capacity-probe").claim("tenant_id", tenant.toString())
+            .expirationTime(Date.from(Instant.now().plusSeconds(300))).build();
+        var jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), claims);
+        jwt.sign(signer);
+        return jwt.serialize();
+    }
+
+    private static String invitationToken(RSASSASigner signer, UUID tenant, String email) throws Exception {
+        var claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(AUDIENCE)
+            .subject("invited-administrator").claim("tenant_id", tenant.toString())
+            .claim("email", email).claim("email_verified", true)
             .expirationTime(Date.from(Instant.now().plusSeconds(300))).build();
         var jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), claims);
         jwt.sign(signer);

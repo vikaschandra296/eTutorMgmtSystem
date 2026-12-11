@@ -61,6 +61,11 @@ public class OnboardingController {
         return writes.invite(auth, key, email);
     }
 
+    @PostMapping("/v1/institution/admin-invitations/{invitationId}/acceptance")
+    public OnboardingWrites.Acceptance acceptInvitation(Authentication auth, @PathVariable String invitationId) {
+        return writes.acceptInvitation(auth, uuid(invitationId));
+    }
+
     @PostMapping(path = "/v1/academic/academic-years", consumes = JSON)
     @ResponseStatus(HttpStatus.CREATED)
     public OnboardingWrites.Receipt createYear(Authentication auth,
