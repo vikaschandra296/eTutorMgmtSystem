@@ -33,7 +33,7 @@ jobs:
             --cap-drop ALL --security-opt no-new-privileges --publish 127.0.0.1::8080 "$image")"
           trap 'docker rm --force "$container" >/dev/null' EXIT
           port="$(docker port "$container" 8080/tcp)"
-          if ! curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --max-time 3 \
+          if ! curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 \
               "http://$port/actuator/health" | jq --exit-status '.status == "UP"'; then
             docker logs "$container" >&2
             exit 1
