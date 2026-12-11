@@ -1,11 +1,13 @@
 package com.etutor.admission;
 
+import com.etutor.admission.AdmissionApplicationCommands.Decision;
 import com.etutor.shared.validation.ValidIdempotencyKey;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -33,8 +35,40 @@ public class AdmissionApplicationController {
             text(body, "applicationNo", 64), text(body, "applicantName", 200));
     }
 
+    @PostMapping(path = "/v1/admissions/applications/{applicationId}/submission", consumes = "application/json")
+    public AdmissionApplicationCommands.Transitioned submit(Authentication actor, @PathVariable String applicationId,
+            @RequestHeader("Idempotency-Key") @ValidIdempotencyKey String key, @RequestBody JsonNode body) {
+        return transition(actor, applicationId, key, body, Decision.SUBMIT);
+    }
+
+    @PostMapping(path = "/v1/admissions/applications/{applicationId}/review", consumes = "application/json")
+    public AdmissionApplicationCommands.Transitioned review(Authentication actor, @PathVariable String applicationId,
+            @RequestHeader("Idempotency-Key") @ValidIdempotencyKey String key, @RequestBody JsonNode body) {
+        return transition(actor, applicationId, key, body, Decision.REVIEW);
+    }
+
+    @PostMapping(path = "/v1/admissions/applications/{applicationId}/approval", consumes = "application/json")
+    public AdmissionApplicationCommands.Transitioned approve(Authentication actor, @PathVariable String applicationId,
+            @RequestHeader("Idempotency-Key") @ValidIdempotencyKey String key, @RequestBody JsonNode body) {
+        return transition(actor, applicationId, key, body, Decision.APPROVE);
+    }
+
+    private AdmissionApplicationCommands.Transitioned transition(Authentication actor, String applicationId,
+            String key, JsonNode body, Decision decision) {
+        var version = body.path("expectedVersion");
+        if (!body.isObject() || body.size() != 2 || !version.isIntegralNumber()
+                || !version.canConvertToLong() || version.longValue() < 0 || version.longValue() == Long.MAX_VALUE) {
+            throw invalid();
+        }
+        return commands.transition(actor, key, uuid(body, "branchId"), uuid(applicationId),
+            version.longValue(), decision);
+    }
+
     private static UUID uuid(JsonNode body, String field) {
-        String value = text(body, field, 36);
+        return uuid(text(body, field, 36));
+    }
+
+    private static UUID uuid(String value) {
         try {
             UUID id = UUID.fromString(value);
             if (id.toString().equalsIgnoreCase(value)) {

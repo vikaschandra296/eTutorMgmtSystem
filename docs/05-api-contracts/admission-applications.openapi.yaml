@@ -90,13 +90,195 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/admissions/applications/{applicationId}/submission:
+    post:
+      operationId: submitAdmissionApplication
+      description: Requires admission.application.submit and branch access. Moves DRAFT to SUBMITTED at the expected version and increments that version. An identical retry returns the original authorized response.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/TransitionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Transition'
+      responses:
+        '200':
+          description: Transitioned or original result replayed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/TransitionResult'
+                  - properties:
+                      status:
+                        const: SUBMITTED
+        '400':
+          $ref: '#/components/responses/InvalidTransition'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/PermissionRequired'
+        '404':
+          $ref: '#/components/responses/ApplicationUnavailable'
+        '409':
+          $ref: '#/components/responses/TransitionConflict'
+  /v1/admissions/applications/{applicationId}/review:
+    post:
+      operationId: startAdmissionApplicationReview
+      description: Requires admission.application.review and branch access. Moves SUBMITTED to REVIEW at the expected version and increments that version. An identical retry returns the original authorized response.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/TransitionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Transition'
+      responses:
+        '200':
+          description: Transitioned or original result replayed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/TransitionResult'
+                  - properties:
+                      status:
+                        const: REVIEW
+        '400':
+          $ref: '#/components/responses/InvalidTransition'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/PermissionRequired'
+        '404':
+          $ref: '#/components/responses/ApplicationUnavailable'
+        '409':
+          $ref: '#/components/responses/TransitionConflict'
+  /v1/admissions/applications/{applicationId}/approval:
+    post:
+      operationId: approveAdmissionApplication
+      description: Requires admission.application.approve and branch access. Moves REVIEW to APPROVED at the expected version and increments that version. An identical retry returns the original authorized response.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/TransitionKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Transition'
+      responses:
+        '200':
+          description: Transitioned or original result replayed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/TransitionResult'
+                  - properties:
+                      status:
+                        const: APPROVED
+        '400':
+          $ref: '#/components/responses/InvalidTransition'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/PermissionRequired'
+        '404':
+          $ref: '#/components/responses/ApplicationUnavailable'
+        '409':
+          $ref: '#/components/responses/TransitionConflict'
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  parameters:
+    ApplicationId:
+      name: applicationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TransitionKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    InvalidTransition:
+      description: Invalid identifiers, request, or idempotency key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AuthenticationRequired:
+      description: Authentication required
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PermissionRequired:
+      description: Admission permission required
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ApplicationUnavailable:
+      description: Branch or application unavailable
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TransitionConflict:
+      description: Stale version, invalid transition, or idempotency conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
   schemas:
+    Transition:
+      type: object
+      additionalProperties: false
+      required: [branchId, expectedVersion]
+      properties:
+        branchId:
+          type: string
+          format: uuid
+        expectedVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9223372036854775806
+    TransitionResult:
+      type: object
+      required: [id, status, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [SUBMITTED, REVIEW, APPROVED]
+        version:
+          type: integer
+          format: int64
+          minimum: 1
     Problem:
       type: object
       required: [type, title, status]

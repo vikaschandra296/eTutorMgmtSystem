@@ -25,6 +25,7 @@ final class OnboardingProbe {
             String patchBase, String jwt, String otherTenant, String invitee, String wrongEmail,
             String inviteeOtherTenant, RSASSASigner signer) throws Exception {
         var admin = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
+        admin.execute("GRANT EXECUTE ON FUNCTION admission.transition_application(uuid,uuid,uuid,bigint,text) TO " + role);
         admin.execute("GRANT USAGE ON SCHEMA platform, admission TO " + role);
         admin.execute("""
             GRANT INSERT (tenant_id,id,branch_id,group_id,application_no,applicant_name,status)
@@ -48,7 +49,8 @@ final class OnboardingProbe {
         UUID memberRole = admin.queryForObject("SELECT role_id FROM iam.membership_role WHERE tenant_id=? AND membership_id=?",
             UUID.class, tenant, member);
         for (String permission : new String[]{"iam.admin.invite", "institution.branch.create", "academic.year.create",
-                "academic.program.create", "academic.group.create", "admission.application.create"}) {
+                "academic.program.create", "academic.group.create", "admission.application.create", "admission.application.submit",
+                "admission.application.review", "admission.application.approve"}) {
             admin.update("INSERT INTO iam.role_permission VALUES (?,?,?)", tenant, memberRole, permission);
         }
         // The capacity probe revokes this grant to check replay authorization.
@@ -270,6 +272,8 @@ final class OnboardingProbe {
             Map.of("branchId", branch, "groupId", groupId, "applicationNo", "CHANGED", "applicantName", "Synthetic applicant"));
         assertEquals(1, admin.queryForObject("SELECT count(*) FROM admission.application WHERE tenant_id=?",
             Integer.class, tenant));
+        UUID applicationId = UUID.fromString(application.required("id").asText());
+        verifyAdmissionDecisions(admin, client, base, firstAdmin, otherTenantAdmin, tenant, branch, applicationId);
         assertEquals(0, admin.queryForObject("SELECT count(*) FROM admission.seat_reservation WHERE tenant_id=?",
             Integer.class, tenant));
 
@@ -278,8 +282,57 @@ final class OnboardingProbe {
         assertEquals(first, assertStatus(201, client, base, path, firstAdmin, "first-branch", input));
         assertStatus(404, client, base, "PATCH", capacity, firstAdmin, "first-capacity", patch);
         assertStatus(404, client, base, applications, firstAdmin, "application", applicationInput);
+        assertStatus(404, client, base, applications + "/" + applicationId + "/approval", firstAdmin, "decide",
+            Map.of("branchId", branch, "expectedVersion", 2));
         assertEquals(0, admin.queryForObject("SELECT count(*) FROM iam.branch_grant WHERE branch_id=?",
             Integer.class, branch));
+    }
+
+    private static void verifyAdmissionDecisions(JdbcTemplate admin, HttpClient client, String base, String firstAdmin,
+            String otherTenant, UUID tenant, UUID branch, UUID application) throws Exception {
+        String path = "v1/admissions/applications/" + application;
+        var draft = Map.of("branchId", branch, "expectedVersion", 0);
+        assertStatus(401, client, base, path + "/submission", null, "decide", draft);
+        assertStatus(403, client, base, path + "/submission", firstAdmin, "decide", draft);
+        admin.update("""
+            INSERT INTO iam.role_permission (tenant_id, role_id, permission_code)
+            SELECT r.tenant_id,r.id,p.permission
+            FROM iam.role r CROSS JOIN (VALUES
+                ('admission.application.submit'),('admission.application.review'),('admission.application.approve')
+            ) AS p(permission)
+            WHERE r.tenant_id=? AND r.code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(404, client, base, path + "/submission", otherTenant, "decide", draft);
+        var otherBranch = create(201, client, base, "v1/institution/branches", firstAdmin, "second-branch",
+            Map.of("code", "SECOND", "name", "Second Branch"));
+        assertStatus(404, client, base, path + "/submission", firstAdmin, "wrong-branch",
+            Map.of("branchId", otherBranch.required("id").asText(), "expectedVersion", 0));
+        assertStatus(409, client, base, path + "/approval", firstAdmin, "early", draft);
+        var submitted = create(200, client, base, path + "/submission", firstAdmin, "decide", draft);
+        assertEquals("SUBMITTED", submitted.required("status").asText());
+        assertEquals(1, submitted.required("version").longValue());
+
+        var submittedVersion = Map.of("branchId", branch, "expectedVersion", 1);
+        assertStatus(409, client, base, path + "/approval", firstAdmin, "early", submittedVersion);
+        assertStatus(409, client, base, path + "/review", firstAdmin, "stale", draft);
+        var reviewed = create(200, client, base, path + "/review", firstAdmin, "decide", submittedVersion);
+        assertEquals("REVIEW", reviewed.required("status").asText());
+        assertEquals(2, reviewed.required("version").longValue());
+
+        var reviewedVersion = Map.of("branchId", branch, "expectedVersion", 2);
+        assertStatus(404, client, base, path + "/approval", otherTenant, "decide", reviewedVersion);
+        var approved = create(200, client, base, path + "/approval", firstAdmin, "decide", reviewedVersion);
+        assertEquals("APPROVED", approved.required("status").asText());
+        assertEquals(3, approved.required("version").longValue());
+        assertStatus(409, client, base, path + "/approval", firstAdmin, "decide",
+            Map.of("branchId", branch, "expectedVersion", 3));
+        assertEquals(submitted, assertStatus(200, client, base, path + "/submission", firstAdmin, "decide", draft));
+        assertEquals(1, admin.queryForObject("""
+            SELECT count(*) FROM integration.outbox
+            WHERE tenant_id=? AND aggregate_id=? AND aggregate_version=3 AND event_type='AdmissionApproved'
+              AND payload->>'branchId'=? AND NOT jsonb_exists(payload, 'applicantName')
+            """,
+            Integer.class, tenant, application, branch.toString()));
     }
 
     private static void assertQueued(JdbcTemplate admin, UUID tenant, UUID invitation) {
