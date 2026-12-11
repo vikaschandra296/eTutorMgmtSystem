@@ -33,7 +33,11 @@ import com.etutor.shared.security.VerifiedTenantContext;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.SQLException;
+import org.springframework.core.io.ClassPathResource;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -64,9 +68,23 @@ final class TenantJpaJdbcTransactionProbe {
             try (var sql = admin.createStatement()) {
                 sql.execute("CREATE ROLE " + ROLE + " LOGIN PASSWORD '" + runtimePassword
                     + "' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE");
-                sql.execute("GRANT USAGE ON SCHEMA institution TO " + ROLE);
-                sql.execute("GRANT SELECT, INSERT ON institution.branch TO " + ROLE);
             }
+            String grants = new ClassPathResource("db/access/runtime-api.sql").getContentAsString(StandardCharsets.UTF_8);
+            try (var setting = admin.prepareStatement("SELECT set_config('etutor.runtime_role', ?, false)");
+                 var sql = admin.createStatement()) {
+                assertEquals("22023", assertThrows(SQLException.class, () -> sql.execute(grants)).getSQLState());
+                setting.setString(1, migrationUser);
+                setting.execute();
+                assertEquals("22023", assertThrows(SQLException.class, () -> sql.execute(grants)).getSQLState());
+                setting.setString(1, ROLE);
+                setting.execute();
+                sql.execute("CREATE ROLE etutor_probe_group NOLOGIN");
+                sql.execute("GRANT etutor_probe_group TO " + ROLE);
+                assertEquals("22023", assertThrows(SQLException.class, () -> sql.execute(grants)).getSQLState());
+                sql.execute("REVOKE etutor_probe_group FROM " + ROLE);
+            }
+            applyRuntimeGrants(admin, false);
+            applyRuntimeGrants(admin, false);
             try (var insert = admin.prepareStatement(
                 "INSERT INTO platform.tenant(id,slug,display_name,status) VALUES (?,?,?,'ACTIVE')")) {
                 insert.setObject(1, a);
@@ -84,6 +102,19 @@ final class TenantJpaJdbcTransactionProbe {
                 assertThrows(IllegalStateException.class, () -> RuntimeRoleSafety.requireRestricted(restricted));
                 sql.execute("REVOKE CREATE ON SCHEMA health FROM " + ROLE);
                 assertDoesNotThrow(() -> RuntimeRoleSafety.requireRestricted(restricted));
+                try (var check = restricted.createStatement();
+                     var privileges = check.executeQuery("""
+                        SELECT has_function_privilege('integration.claim_invitation_email()', 'EXECUTE'),
+                               has_any_column_privilege('finance.payment', 'SELECT, INSERT, UPDATE, REFERENCES'),
+                               has_any_column_privilege('finance.offline_cash_allocation_request', 'SELECT, INSERT, UPDATE, REFERENCES'),
+                               has_any_column_privilege('integration.outbox', 'SELECT, INSERT, UPDATE, REFERENCES'),
+                               has_column_privilege('academic.learning_group', 'branch_id', 'UPDATE')
+                        """)) {
+                    assertTrue(privileges.next());
+                    for (int i = 1; i <= 5; i++) {
+                        assertFalse(privileges.getBoolean(i), "Unexpected runtime privilege in column " + i);
+                    }
+                }
             }
             assertThrows(IllegalStateException.class, () -> RuntimeRoleSafety.requireRestricted(admin));
         }
@@ -245,7 +276,10 @@ final class TenantJpaJdbcTransactionProbe {
                 invitationToken(new RSASSASigner(trusted.getPrivate()), b, "different@example.invalid"),
                 invitationToken(new RSASSASigner(trusted.getPrivate()), a, "admin@example.invalid"),
                 new RSASSASigner(trusted.getPrivate()));
-            InvitationEmailRelayProbe.verify(url, migrationUser, migrationPassword, ROLE, b,
+            try (var admin = DriverManager.getConnection(url, migrationUser, migrationPassword)) {
+                applyRuntimeGrants(admin, true);
+            }
+            InvitationEmailRelayProbe.verify(url, migrationUser, migrationPassword, b,
                 context.getBean(JdbcTemplate.class), context.getBean(JpaTransactionManager.class));
             var runner = context.getBean(TenantTransactionRunner.class);
             var repository = context.getBean(BranchRepository.class);
@@ -266,24 +300,25 @@ final class TenantJpaJdbcTransactionProbe {
         }
     }
 
+    private static void applyRuntimeGrants(Connection admin, boolean relay) throws Exception {
+        String grants = new ClassPathResource("db/access/runtime-api.sql").getContentAsString(StandardCharsets.UTF_8);
+        try (var settings = admin.prepareStatement("""
+            SELECT set_config('etutor.runtime_role', ?, false), set_config('etutor.invitation_relay', ?, false)
+            """); var sql = admin.createStatement()) {
+            settings.setString(1, ROLE);
+            settings.setString(2, Boolean.toString(relay));
+            settings.execute();
+            sql.execute(grants);
+            assertNull(sql.getWarnings(), "Grant application should complete without database warnings");
+        }
+    }
+
     private static void seedCapacityRead(String url, String user, String password,
             UUID tenant, UUID branch) throws Exception {
         var jdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(url, user, password));
         UUID year = UUID.randomUUID(), program = UUID.randomUUID();
         UUID membership = UUID.randomUUID(), role = UUID.randomUUID();
         UUID otherBranch = UUID.randomUUID();
-        jdbc.execute("GRANT USAGE ON SCHEMA iam, academic, integration TO " + ROLE);
-        jdbc.execute("GRANT SELECT ON integration.idempotency_request TO " + ROLE);
-        jdbc.execute("""
-            GRANT INSERT (tenant_id, actor_id, operation, idempotency_key, request_hash),
-                  UPDATE (status, response_status, completed_at, resource_id, response_body)
-            ON integration.idempotency_request TO
-            """ + ROLE);
-        jdbc.execute("GRANT UPDATE (capacity) ON academic.learning_group TO " + ROLE);
-        jdbc.execute("""
-            GRANT SELECT ON iam.membership, iam.membership_role, iam.role_permission, iam.branch_grant,
-            academic.learning_group, academic.capacity_guard TO
-            """ + ROLE);
         jdbc.update("INSERT INTO academic.academic_year VALUES (?, ?, 'PROBE', DATE '2026-01-01', DATE '2026-12-31', 'ACTIVE')",
             tenant, year);
         jdbc.update("INSERT INTO academic.program VALUES (?, ?, 'PROBE', 'Capacity probe', 'SCHOOL')", tenant, program);

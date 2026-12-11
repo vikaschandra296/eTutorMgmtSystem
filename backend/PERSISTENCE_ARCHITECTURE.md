@@ -8,9 +8,24 @@ JPA and JDBC must share one datasource and transaction manager for atomic mixed 
 
 The default application profile remains datasource-free. The explicit `runtime-db` profile creates a restricted PostgreSQL Hikari datasource and a JPA branch repository only when `ETUTOR_RUNTIME_DB_URL`, `ETUTOR_RUNTIME_DB_USER` and `ETUTOR_RUNTIME_DB_PASSWORD` are supplied; `ETUTOR_RUNTIME_DB_MAX_POOL` defaults to 10 and is bounded to 1–32. Remote JDBC connections require `sslmode=verify-full` and checked certificates. Runtime role validation rejects superuser, RLS bypass, schema/database CREATE and tenant-table ownership membership; this does not replace exact service-specific grant review. The datasource uses auto-commit disabled and startup Hibernate schema validation, not schema modification.
 
-`TenantTransactionRunner` begins the shared Spring transaction, binds `app.tenant_id` with a transaction-local parameterized `set_config`, and rejects nested tenant transactions. Only an identity/membership authorization service may supply its verified context to business operations. Tests on PostgreSQL 16 and 18 cover actual Spring profile startup, independent restricted-role login, JPA-to-JDBC visibility, tenant isolation, connection reuse and rollback. The `runtime-db` profile is a development integration target, **not an accepted production activation**. There is still no authorized business command service or production permission matrix, and enabling the profile must not be mistaken for go-live approval.
+`TenantTransactionRunner` begins the shared Spring transaction, binds `app.tenant_id` with a transaction-local parameterized `set_config`, and rejects nested tenant transactions. Only an identity/membership authorization service may supply its verified context to business operations. Tests on PostgreSQL 16 and 18 cover actual Spring profile startup, independent restricted-role login, JPA-to-JDBC visibility, tenant isolation, connection reuse and rollback. The `runtime-db` profile supports the authorized workflows documented below. Staging and production release approval depend on the operational checks in the [deployment architecture](../docs/03-architecture/DEPLOYMENT_ARCHITECTURE.md).
 
 External calls must not hold database locks; use transactional outbox and idempotent consumers.
+
+### Apply the runtime grants
+
+Use the [runtime grant script](src/main/resources/db/access/runtime-api.sql) after applying migrations through V056. Provision a dedicated login through your deployment tooling and obtain its credentials from the secret store. Run the script from the repository root through a deployment administrator connection that has grant authority on the migrated objects.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v runtime_role=etutor_api <<'SQL'
+SELECT set_config('etutor.runtime_role', :'runtime_role', false);
+\i backend/src/main/resources/db/access/runtime-api.sql
+SQL
+```
+
+Set the database connection through the usual PostgreSQL service or environment settings before running this command. The script can be reapplied for the same login. It adds grants, so provision a fresh login or review and remove any preexisting access separately. The optional `etutor.invitation_relay` session setting defaults to false. Set it to true only when provisioning a login for an instance that sends invitations. Revoke those relay grants explicitly if that instance changes responsibilities.
+
+The PostgreSQL 16 and 18 integration jobs apply this same script to a fresh login before exercising the Spring APIs and the finance workflow. Configure tenants, finance staff permissions, branch access, and real ledger mappings separately using the requirements below.
 
 ### Learning group capacity reads
 

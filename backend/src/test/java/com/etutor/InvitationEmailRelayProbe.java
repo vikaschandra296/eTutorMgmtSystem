@@ -16,16 +16,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class InvitationEmailRelayProbe {
-    static void verify(String url, String user, String password, String role, UUID tenant,
+    static void verify(String url, String user, String password, UUID tenant,
             JdbcTemplate runtime, PlatformTransactionManager manager) {
         var source = new DriverManagerDataSource(url, user, password);
         var admin = new JdbcTemplate(source);
-        admin.execute("""
-            GRANT EXECUTE ON FUNCTION integration.claim_invitation_email(),
-                integration.invitation_email_recipient(uuid,uuid,uuid),
-                integration.finish_invitation_email(uuid,uuid,uuid,text) TO
-            """ + role);
-
         UUID inviter = admin.queryForObject(
             "SELECT id FROM iam.membership WHERE tenant_id=? AND subject='capacity-probe'", UUID.class, tenant);
         UUID created = seed(admin, source, tenant, inviter, "relay@example.invalid");
