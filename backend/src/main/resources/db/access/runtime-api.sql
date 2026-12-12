@@ -74,6 +74,8 @@ BEGIN
         student.save_profile(uuid,uuid,uuid,bigint,text,text,text),
         finance.request_fee_relief(uuid,uuid,uuid,uuid,text,text,numeric,text),
         finance.decide_fee_relief(uuid,uuid,uuid,uuid,text),
+        academic.exam_register(text,text,uuid),
+        academic.change_exam(uuid,uuid,jsonb),
         academic.teaching_plan(text,text,uuid),
         academic.change_teaching_plan(uuid,uuid,jsonb),
         integration.staff_inbox(text,text,uuid,text,text,text,integer),

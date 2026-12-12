@@ -58,3 +58,10 @@ form>button,form>.result{grid-column:1/-1;justify-self:start}
 form label>select{display:block;width:100%;margin-top:6px;border:1px solid #a7b6c6;border-radius:8px;padding:12px;background:white;color:inherit;font:400 16px system-ui}
 
 select[aria-label]{max-width:100%;padding:12px;background:white;color:inherit;border:1px solid #a7b6c6;border-radius:8px;font:inherit}
+
+@media print {
+ body:has(#exam-print) * { visibility:hidden }
+ #exam-print, #exam-print * { visibility:visible }
+ #exam-print { position:absolute; inset:0; margin:0; padding:16px; background:white }
+ #exam-print button { display:none }
+}

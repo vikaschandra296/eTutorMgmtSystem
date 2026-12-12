@@ -442,6 +442,150 @@ function teachingPlan() {
   }
 }
 
+function examinations() {
+  const section = card('Examinations and results');
+  const view = element('div');
+  const endpoint = '/v1/academic/exams';
+  let generation = 0;
+  const filter = form(section, [branch], 'Load exams', data => load(data.branchId));
+  filter.addEventListener('input', () => { generation++; view.replaceChildren(); });
+  section.append(view);
+
+  async function load(branchId, selected, message = '') {
+    const current = ++generation;
+    view.replaceChildren(element('p', message || 'Loading exams…'));
+    const data = await request(endpoint, { branchId }, crypto.randomUUID());
+    if (current !== generation) return;
+    view.replaceChildren(element('p', message, { role:'status' }));
+    const editor = element('div');
+    const detail = element('div');
+    let saving = false;
+    async function change(action, fields, key, id) {
+      if (saving || generation !== current) return;
+      saving = true;
+      try {
+        const result = await request(endpoint + '/change', { branchId, action, ...fields }, key);
+        if (generation === current) await load(branchId, id || result.id, 'Saved.');
+      } catch (error) {
+        if (error.status === 409) {
+          throw new Error(action === 'SCHEDULE' ? 'This class or room already has an overlapping exam.' :
+            'Check the marks and reload the exam if another staff member made changes.');
+        }
+        throw error;
+      } finally {
+        saving = false;
+      }
+    }
+    const examSelect = element('select', '', { 'aria-label':'Select exam' });
+    examSelect.append(element('option','Select exam',{value:''}));
+    for (const exam of data.exams) examSelect.append(element('option',
+      [exam.date, exam.title, exam.subject, exam.class, exam.year].join(' · '), { value:exam.id }));
+    examSelect.value = selected || '';
+    view.append(button('Schedule exam', () => {
+      editor.replaceChildren();
+      if (!data.subjects.length) {
+        editor.append(element('p','Assign a subject to a class in Teachers and timetable first.'));
+        return;
+      }
+      form(editor, [['title','Exam title',{ maxlength:100 }],
+        ['choice','Class and subject',{ choices:data.subjects.map((entry,i) =>
+          [String(i), [entry.class, entry.year, entry.subject].join(' · ')]) }],
+        ['date','Exam date',{ type:'date' }], ['start','Start time',{ type:'time' }],
+        ['end','End time',{ type:'time' }], ['room','Room',{ maxlength:64 }],
+        ['max','Maximum marks',{ inputmode:'decimal', maxlength:9 }],
+        ['pass','Pass mark',{ inputmode:'decimal', maxlength:9 }]], 'Save exam', ({ choice,...fields },key) => {
+        const { groupId,subject } = data.subjects[Number(choice)];
+        return change('SCHEDULE',{ ...fields,groupId,subject },key);
+      });
+    }),editor,examSelect,detail);
+
+    function reportCard(student) {
+      const report = element('div', '', { id:'exam-print' });
+      report.append(element('h3','Report card'),element('p',student.name + ' · ' + student.number));
+      for (const exam of data.exams.filter(item => item.published).slice().reverse()) {
+        const result = exam.results.find(row => row.studentId === student.studentId);
+        if (!result) continue;
+        report.append(element('p',[exam.date,exam.year,exam.class,exam.title,exam.subject,
+          result.absent ? 'Absent' : result.score + ' / ' + exam.max + ' · Grade ' + result.grade].join(' · ')));
+      }
+      detail.querySelector('#exam-print')?.remove();
+      report.append(button('Print report card', () => window.print()));
+      detail.append(report);
+      report.scrollIntoView({ block:'nearest' });
+    }
+
+    function showExam() {
+      detail.replaceChildren();
+      const exam = data.exams.find(item => item.id === examSelect.value);
+      if (!exam) return;
+      const fields = { id:exam.id,revision:exam.revision };
+      detail.append(element('h3',exam.title + ' · ' + exam.subject),
+        element('p', [exam.date,exam.start + '–' + exam.end,exam.room,'Maximum ' + exam.max,
+          'Pass ' + exam.pass,exam.published ? 'Published' : 'Draft'].join(' · ')));
+      if (exam.published) {
+        const present = exam.results.filter(row => !row.absent);
+        const passes = present.filter(row => row.grade !== 'Fail').length;
+        const average = present.length ? (present.reduce((sum,row) => sum + Number(row.score),0)/present.length).toFixed(2) : '—';
+        detail.append(element('p', 'Class average ' + average + ' / ' + exam.max + ' · ' + passes +
+          ' passed · ' + (present.length - passes) + ' failed · ' + (exam.results.length - present.length) + ' absent'));
+        for (const row of exam.results) {
+          const item = element('div','',{class:'queue-item'});
+          item.append(element('p',row.name + ' · ' + row.number + ' · ' +
+            (row.absent ? 'Absent' : row.score + ' / ' + exam.max + ' · Grade ' + row.grade)),
+            button('Open report card', () => reportCard(row)));
+          detail.append(item);
+        }
+        return;
+      }
+      const rosterKey = crypto.randomUUID();
+      detail.append(button('Add eligible students', () => change('ROSTER',fields,rosterKey)));
+      const inputs = exam.results.map(row => {
+        const line = element('div','',{class:'queue-item'});
+        line.append(element('strong',row.name + ' · ' + row.number));
+        const score = element('input','',{type:'number',step:'0.01',min:'0',max:exam.max,'aria-label':'Marks for ' + row.number});
+        score.value = row.score ?? '';
+        const absent = element('input','',{type:'checkbox'});
+        absent.checked = row.absent;
+        score.disabled = row.absent;
+        absent.addEventListener('change',() => { score.disabled = absent.checked; });
+        const check = element('label','Absent');
+        check.append(absent);
+        line.append(score,check);
+        detail.append(line);
+        return { row,score,absent };
+      });
+      let previous;
+      let marksKey;
+      detail.append(button('Save marks', () => {
+        const marks = inputs.filter(({row,score,absent}) => absent.checked !== row.absent ||
+          (!absent.checked && score.value !== '' && (row.score === null || Number(score.value) !== Number(row.score))))
+          .map(({row,score,absent}) => ({ id:row.id, absent:absent.checked,score:absent.checked ? null : score.value }));
+        if (!marks.length) return;
+        if (marks.length > 500 || marks.some(mark => !mark.absent &&
+            (!/^[0-9]{1,6}([.][0-9]{1,2})?$/.test(mark.score) || Number(mark.score)>Number(exam.max)))) {
+          throw new Error('Enter marks between zero and the maximum, or mark the student absent. Save up to 500 changes at a time.');
+        }
+        const fingerprint = JSON.stringify(marks);
+        if (fingerprint !== previous) marksKey = crypto.randomUUID();
+        previous = fingerprint;
+        return change('MARK',{...fields,marks},marksKey);
+      }));
+      if (exam.results.length && exam.results.every(row => row.score !== null || row.absent)) {
+        const key = crypto.randomUUID();
+        detail.append(button('Publish results', () => {
+          if (inputs.some(({row,score,absent}) => row.absent !== absent.checked ||
+              (!row.absent && (score.value === '' || Number(score.value) !== Number(row.score))))) {
+            throw new Error('Save your edits before publishing results.');
+          }
+          if (confirm('Publish these results? Marks will be locked.')) return change('PUBLISH',fields,key);
+        }));
+      }
+    }
+    examSelect.addEventListener('change',showExam);
+    showExam();
+  }
+}
+
 function owner() {
   const application = card('New application');
   const enrollment = card('Application progress');
@@ -449,6 +593,7 @@ function owner() {
   students();
   attendance();
   teachingPlan();
+  examinations();
   const saved = sessionStorage.getItem('etutor-admission-progress');
   if (saved) {
     const { branchId, application, index } = JSON.parse(saved);
@@ -778,7 +923,7 @@ function dashboard(user) {
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
   const descriptions = {
-    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.'],
+    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.', 'Schedule exams, record marks and publish report cards.'],
     'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.', 'Request a concession, discount or scholarship.'],
     'staging-approver': ['Review fee reductions, balances, payments and receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };

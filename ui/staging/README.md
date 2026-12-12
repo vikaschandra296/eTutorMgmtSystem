@@ -74,3 +74,9 @@ POST /v1/academic/timetable takes branchId. POST /v1/academic/timetable/change t
 - ASSIGN takes teacherId, groupId and subject. UNASSIGN takes id.
 - SCHEDULE takes assignmentId, integer day, start and end in HH:mm, and room. RESCHEDULE also takes id and revision.
 - REMOVE_PERIOD takes id and revision.
+
+## Examinations and results
+
+Apply V063 and reapply runtime-api.sql. Grant academic.exam.manage to the designated staff role with a branch grant. In the staging owner dashboard, open Examinations and results. Schedule a class and subject within its academic year, then add eligible students and save marks or absences. Repeat the roster action to include new eligible enrollments before publishing. Publication locks results. Open a student's report card to print all their published branch results. The class average excludes absences.
+
+Scored results below the configured pass mark fail. Passing grades are A at 90%, B at 75%, C at 60% and D below 60%. Publish only after reviewing the roster. The scheduler checks collisions with other exams for the same class or room.

@@ -197,6 +197,49 @@ final class AdmissionEnrollmentProbe {
         assertStatus(409, client, base, change, owner, "stale-teacher", retire);
     }
 
+    private static void verifyExams(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
+            UUID tenant, UUID branch, UUID group, UUID enrollment) throws Exception {
+        String list = "v1/academic/exams";
+        String change = list + "/change";
+        var scope = Map.of("branchId", branch);
+        assertStatus(401, client, base, list, null, "anonymous", scope);
+        assertStatus(403, client, base, list, owner, "no-exams", scope);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'academic.exam.manage' FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(403, client, base, list, other, "foreign", scope);
+        var schedule = Map.ofEntries(Map.entry("branchId", branch), Map.entry("action", "SCHEDULE"),
+            Map.entry("groupId", group), Map.entry("subject", "Math"), Map.entry("title", "Midterm"),
+            Map.entry("date", "2029-02-01"), Map.entry("start", "09:00"), Map.entry("end", "10:00"),
+            Map.entry("room", "Room 1"), Map.entry("max", "100"), Map.entry("pass", "40"));
+        var exam = assertStatus(200, client, base, change, owner, "schedule-exam", schedule);
+        assertEquals(exam, assertStatus(200, client, base, change, owner, "schedule-exam", schedule));
+        assertStatus(409, client, base, change, owner, "overlap", schedule);
+        var body = new java.util.HashMap<String,Object>(Map.of("branchId", branch,
+            "id", exam.required("id").asText(), "revision", 1, "action", "PUBLISH"));
+        assertStatus(409, client, base, change, owner, "empty-publish", body);
+        body.put("action", "ROSTER");
+        assertStatus(200, client, base, change, owner, "exam-roster", body);
+        body.put("revision", 2);
+        body.put("action", "MARK");
+        body.put("marks", List.of(Map.of("id", enrollment, "score", "101", "absent", false)));
+        assertStatus(409, client, base, change, owner, "above-max", body);
+        body.put("marks", List.of(Map.of("id", enrollment, "score", "86", "absent", false)));
+        assertStatus(200, client, base, change, owner, "mark-exam", body);
+        assertStatus(409, client, base, change, owner, "stale-exam", body);
+        body.remove("marks");
+        body.put("action", "PUBLISH");
+        body.put("revision", 3);
+        assertStatus(200, client, base, change, owner, "publish-exam", body);
+        var result = assertStatus(200, client, base, list, owner, "exam-results", scope).required("exams").get(0);
+        assertTrue(result.required("published").asBoolean());
+        assertEquals("B", result.required("results").get(0).required("grade").asText());
+        body.put("revision", 4);
+        body.put("action", "ROSTER");
+        assertStatus(409, client, base, change, owner, "locked", body);
+    }
+
     private static void verifyRelief(JdbcTemplate admin, HttpClient client, String base, String maker, String approver,
             UUID tenant, UUID branch, UUID checkerRole, UUID account, UUID demand, String statement, String expected) throws Exception {
         String path = "v1/finance/relief";
@@ -390,6 +433,7 @@ final class AdmissionEnrollmentProbe {
         assertEquals("ENROLLED", initialized.required("status").asText());
         assertEquals(5, initialized.required("version").longValue());
         assertEquals(2, initialized.required("demandCount").intValue());
+        verifyExams(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, enrollment);
         verifyAttendance(client, base, firstAdmin, otherTenant, branch, group, enrollment);
         UUID feeAccount = UUID.fromString(initialized.required("feeAccountId").asText());
         assertEquals("INR", admin.queryForObject("""
