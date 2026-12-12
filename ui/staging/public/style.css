@@ -1,0 +1,4 @@
+undefined
+.homework-instructions { white-space: pre-wrap }
+form textarea { display:block; width:100%; margin-top:6px; padding:12px; border:1px solid #a7b6c6; border-radius:8px; font:inherit; color:inherit }
+.attendance-row input[type="checkbox"] { width:auto; margin:0; inline-size:1.25rem; block-size:1.25rem }

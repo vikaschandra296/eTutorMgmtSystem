@@ -30,7 +30,7 @@ BEGIN
     END IF;
 
     EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), login_name);
-    EXECUTE format('GRANT USAGE ON SCHEMA institution, iam, academic, integration, platform, admission, finance TO %I', login_name);
+    EXECUTE format('GRANT USAGE ON SCHEMA institution, iam, academic, integration, platform, admission, finance, student TO %I', login_name);
 
     EXECUTE format('GRANT SELECT (tenant_id,id,code,name,status,version),
         INSERT (tenant_id,id,code,name,status,version) ON institution.branch TO %I', login_name);
@@ -68,6 +68,24 @@ BEGIN
         finance.approve_offline_cash(uuid,uuid,uuid,date),
         finance.request_offline_cash_allocation(uuid,uuid,uuid,uuid,numeric,date),
         finance.approve_offline_cash_allocation(uuid,uuid,uuid),
+        student.attendance_register(text,text,uuid,uuid,date),
+        student.mark_attendance(uuid,uuid,uuid,date,jsonb),
+        student.find_profiles(text,text,uuid,text,uuid,uuid),
+        student.save_profile(uuid,uuid,uuid,bigint,text,text,text),
+        finance.request_fee_relief(uuid,uuid,uuid,uuid,text,text,numeric,text),
+        finance.decide_fee_relief(uuid,uuid,uuid,uuid,text),
+        academic.teacher_workspace(text,text,uuid),
+        academic.teaching_command(uuid,uuid,text,text,uuid,jsonb),
+        academic.homework_board(text,text,uuid,date,uuid),
+        academic.change_homework(uuid,uuid,jsonb),
+        academic.calendar_month(text,text,uuid,date),
+        academic.save_calendar_entry(uuid,uuid,uuid,bigint,uuid,text,text,date,date,text,boolean),
+        academic.exam_register(text,text,uuid),
+        academic.change_exam(uuid,uuid,jsonb),
+        academic.teaching_plan(text,text,uuid),
+        academic.change_teaching_plan(uuid,uuid,jsonb),
+        integration.staff_inbox(text,text,uuid,text,text,text,integer),
+        finance.fee_statement(text,text,uuid,uuid,uuid),
         finance.pending_offline_cash_allocations(text,text,uuid,timestamptz,uuid,integer) TO %I', login_name);
 
     IF enable_relay THEN
