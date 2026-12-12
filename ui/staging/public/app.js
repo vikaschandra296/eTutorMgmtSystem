@@ -120,6 +120,120 @@ function form(parent, fields, actionLabel, submit) {
   return node;
 }
 
+function attendance() {
+  const section = card('Attendance');
+  const view = element('div');
+  const fields = [branch, ['groupId', 'Learning group ID', { pattern: uuid }],
+    ['date', 'Register date', { type: 'date' }]];
+  let dirty = false;
+  let saving = false;
+  const filter = form(section, fields, 'Load register', async data => {
+    if (saving || (dirty && !confirm('Discard unsaved attendance changes?'))) return;
+    await load(data);
+  });
+  section.append(view);
+  filter.addEventListener('input', () => {
+    if (!dirty && !saving) view.replaceChildren();
+  });
+  const today = new Date();
+  filter.elements.date.value = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+  async function load(data, message = '') {
+    view.replaceChildren();
+    dirty = false;
+    const rows = await request('/v1/attendance/register', data, crypto.randomUUID());
+    const summary = element('p', message, { role: 'status' });
+    const daily = element('div');
+    const monthly = element('div');
+    const studentLabel = row => row.name + ' · ' + row.studentNo;
+    view.append(summary, element('h3', 'Daily register · ' + data.date),
+      element('p', 'Branch ' + data.branchId + ' · Group ' + data.groupId), daily, monthly);
+    const entries = [];
+    const stats = element('p', '', { role: 'status' });
+    const list = element('div');
+    const changes = () => entries.filter(({ row, select }) => select.value !== (row.mark || ''));
+    const update = () => {
+      dirty = changes().length > 0;
+      save.disabled = !dirty;
+      const count = mark => entries.filter(entry => entry.select.value === mark).length;
+      stats.textContent = entries.length + ' students · ' + count('ABSENT') + ' absent · ' +
+        count('') + ' unmarked · ' + changes().length + ' unsaved';
+    };
+    for (const row of rows) {
+      if (!row.eligible && !row.mark) continue;
+      const label = element('label', studentLabel(row), { class: 'attendance-row' });
+      const select = element('select');
+      for (const mark of ['', 'Present', 'Absent', 'Late', 'Excused']) {
+        if (mark || !row.mark) select.append(element('option', mark || 'Unmarked', { value: mark.toUpperCase() }));
+      }
+      select.value = row.mark || '';
+      select.disabled = !row.eligible;
+      select.addEventListener('change', update);
+      label.append(select);
+      list.append(label);
+      entries.push({ row, select });
+    }
+    const fill = button('Mark unmarked present', () => {
+      for (const { select } of entries) if (!select.value && !select.disabled) select.value = 'PRESENT';
+      update();
+    });
+    let previous;
+    let key;
+    const save = button('Save attendance', async () => {
+      const marks = changes().map(({ row, select }) => ({
+        enrollmentId: row.enrollmentId, revision: row.revision, mark: select.value
+      }));
+      if (!marks.length) return;
+      if (marks.length > 1000) throw new Error('Save up to 1,000 changes at a time.');
+      const fingerprint = JSON.stringify(marks);
+      if (previous !== fingerprint) key = crypto.randomUUID();
+      previous = fingerprint;
+      saving = true;
+      fill.disabled = true;
+      entries.forEach(entry => { entry.select.disabled = true; });
+      try {
+        const result = await request('/v1/attendance/marks', { ...data, marks }, key);
+        await load(data, result.saved + ' attendance records saved.');
+      } catch (error) {
+        if (error.status === 409) {
+          throw new Error('Attendance changed. Reload the register and review the latest marks before saving.');
+        }
+        throw error;
+      } finally {
+        saving = false;
+        fill.disabled = false;
+        entries.forEach(({ row, select }) => { select.disabled = !row.eligible; });
+      }
+    });
+    if (entries.length) daily.append(stats, fill, list, save);
+    else daily.append(element('p', 'No active enrollments for this date.'));
+    update();
+
+    monthly.append(element('h3', 'Monthly report · ' + data.date.slice(0, 7)),
+      element('p', 'Saved marks only. Late counts as attended. Excused and unmarked days are excluded.'));
+    const report = element('div');
+    function showReport(absencesOnly) {
+      report.replaceChildren();
+      for (const row of rows) {
+        const absent = row.absenceDates.length;
+        if (absencesOnly && !absent) continue;
+        const attended = row.present + row.late;
+        const total = attended + absent;
+        const rate = total ? (100 * attended / total).toFixed(1) + '%' : 'No counted days';
+        const item = element('div', '', { class: 'queue-item' });
+        item.append(element('strong', studentLabel(row) + ' · ' + rate),
+          element('p', row.present + ' present · ' + row.late + ' late · ' + absent + ' absent · ' + row.excused + ' excused'));
+        if (absent) item.append(element('p', 'Absent on ' + row.absenceDates.join(', ')));
+        report.append(item);
+      }
+      if (!report.children.length) report.append(element('p', absencesOnly ? 'No recorded absences.' : 'No students found.'));
+    }
+    monthly.append(button('All students', () => showReport(false)),
+      button('Students with absences', () => showReport(true)), report);
+    showReport(false);
+  }
+}
+
 function students() {
   const section = card('Student directory');
   const results = element('div');
@@ -188,6 +302,7 @@ function owner() {
   const enrollment = card('Application progress');
   enrollment.append(element('p', 'Create an application to start.'));
   students();
+  attendance();
   const saved = sessionStorage.getItem('etutor-admission-progress');
   if (saved) {
     const { branchId, application, index } = JSON.parse(saved);
@@ -375,7 +490,7 @@ function dashboard(user) {
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
   const descriptions = {
-    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.'],
+    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.'],
     'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.'],
     'staging-approver': ['Check outstanding fees, review cash payments and download receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };

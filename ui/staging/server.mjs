@@ -20,7 +20,7 @@ const admissions = '/v1/admissions/applications';
 const cash = '/v1/finance/offline-collections';
 const queue = cash + '/allocation-requests';
 const routes = {
-  'staging-owner': new RegExp('^/v1/students/(?:search|profile|profile/update)$|^' + admissions +
+  'staging-owner': new RegExp('^/v1/attendance/(?:register|marks)$|^/v1/students/(?:search|profile|profile/update)$|^' + admissions +
     '(?:/' + id + '/(?:submission|review|approval|seat-reservation|enrollment|fee-initialization))?$'),
   'staging-cashier': new RegExp('^' + cash + '(?:/' + id + '/allocation-requests)?$'),
   'staging-approver': new RegExp('^(?:' + cash + '/' + id + '/approval|' + queue + '/' + id + '/approval)$')
@@ -54,12 +54,12 @@ async function keycloak(endpoint, fields) {
   return response.json();
 }
 
-async function readBody(req) {
+async function readBody(req, limit = 8192) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of req) {
     bytes += chunk.length;
-    if (bytes > 8192) throw new Error('Request too large');
+    if (bytes > limit) throw new Error('Request too large');
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString();
@@ -160,7 +160,7 @@ const server = createServer(async (req, res) => {
       }
       headers['Idempotency-Key'] = key;
       headers['Content-Type'] = 'application/json';
-      body = await readBody(req);
+      body = await readBody(req, path === '/v1/attendance/marks' ? 131072 : 8192);
     }
     const response = await fetch(api + path + url.search, {
       method: req.method, headers, body, redirect: 'error', signal: AbortSignal.timeout(15000)

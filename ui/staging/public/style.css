@@ -48,3 +48,9 @@ form>button,form>.result{grid-column:1/-1;justify-self:start}
  form>button{width:100%}
  .steps li{padding:6px}
 }
+
+.attendance-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid #dce3ec}
+.attendance-row select{padding:10px;font:inherit;background:white;color:inherit;border:1px solid #a7b6c6;border-radius:8px}
+#workspace .card{overflow-wrap:anywhere}
+.card h3{margin-top:20px}
+.card button+button,.attendance-row:last-child{margin:0 8px 12px 0}

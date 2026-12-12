@@ -204,6 +204,12 @@ public class OnboardingWrites {
             java.util.Objects.requireNonNull(branch), "student.profile.update");
     }
 
+    public <T> T markAttendance(Authentication auth, String key, UUID branch, List<?> input, Class<T> type,
+            BiFunction<UUID, UUID, T> update, java.util.function.Function<T, UUID> groupId) {
+        return execute(auth, key, "admission.application.enroll", input, type, 200, update, groupId,
+            java.util.Objects.requireNonNull(branch), "attendance.mark");
+    }
+
     private <T> T execute(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
             int status, BiFunction<UUID, UUID, T> create, java.util.function.Function<T, UUID> resultId,
             UUID branch, String operation) {

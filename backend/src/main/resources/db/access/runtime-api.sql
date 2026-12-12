@@ -68,6 +68,8 @@ BEGIN
         finance.approve_offline_cash(uuid,uuid,uuid,date),
         finance.request_offline_cash_allocation(uuid,uuid,uuid,uuid,numeric,date),
         finance.approve_offline_cash_allocation(uuid,uuid,uuid),
+        student.attendance_register(text,text,uuid,uuid,date),
+        student.mark_attendance(uuid,uuid,uuid,date,jsonb),
         student.find_profiles(text,text,uuid,text,uuid,uuid),
         student.save_profile(uuid,uuid,uuid,bigint,text,text,text),
         finance.fee_statement(text,text,uuid,uuid,uuid),

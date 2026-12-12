@@ -36,3 +36,9 @@ All three JSON endpoints use POST so names and contact details stay out of URLs.
 - /v1/students/search takes branchId, query and optional afterStudentId. Pass nextStudentId from the response to fetch another 20 students.
 - /v1/students/profile takes branchId and studentId.
 - /v1/students/profile/update takes branchId, studentId, revision, preferredName, guardianName and guardianPhone. Supply a fresh Idempotency-Key for each edit and reuse it for identical retries. A nonempty phone must have 7 to 15 digits with an optional leading plus sign.
+
+## Attendance
+
+Apply V059, reapply runtime-api.sql, then restart the backend and UI. Use synthetic records only. Staff with enrollment permission and a matching branch grant can open Attendance as staging-owner. Choose the branch, learning group and date. The staging register accepts future dates for test cohorts. Bulk present fills empty marks only. Save updates the monthly report. The absence filter shows students with recorded absences and dates. Attendance percentage is (present + late) / (present + late + absent). Unmarked days and excused days do not count.
+
+POST /v1/attendance/register takes branchId, groupId and date (YYYY-MM-DD). It returns daily and monthly data by enrollment. POST /v1/attendance/marks adds a marks array of 1–1000 unique enrollmentId, mark and revision entries. Marks are PRESENT, ABSENT, LATE or EXCUSED. Start at revision zero. Reuse the Idempotency-Key for identical retries. Reload after a 409 before correcting marks.

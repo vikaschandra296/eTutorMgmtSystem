@@ -128,6 +128,40 @@ final class AdmissionEnrollmentProbe {
         verifyFeeInitialization(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, winner, enrollmentId, checker);
     }
 
+    private static void verifyAttendance(HttpClient client, String base, String owner, String other,
+            UUID branch, UUID group, UUID enrollment) throws Exception {
+        String register = "v1/attendance/register";
+        String marks = "v1/attendance/marks";
+        var day = Map.of("branchId", branch, "groupId", group, "date", "2029-01-06");
+        assertStatus(401, client, base, register, null, "no-login", day);
+        assertStatus(404, client, base, register, other, "other-school", day);
+        assertStatus(404, client, base, register, owner, "unknown-group",
+            Map.of("branchId", branch, "groupId", UUID.randomUUID(), "date", "2029-01-06"));
+        var row = assertStatus(200, client, base, register, owner, "roster", day).get(0);
+        assertEquals(enrollment.toString(), row.required("enrollmentId").asText());
+        assertTrue(row.required("mark").isNull());
+        var absent = Map.of("enrollmentId", enrollment, "mark", "ABSENT", "revision", 0);
+        var batch = new java.util.HashMap<String,Object>(day);
+        batch.put("marks", List.of(absent, absent));
+        assertStatus(400, client, base, marks, owner, "duplicate-mark", batch);
+        batch.put("marks", List.of(absent, Map.of("enrollmentId", UUID.randomUUID(), "mark", "PRESENT", "revision", 0)));
+        assertStatus(404, client, base, marks, owner, "bad-mark", batch);
+        batch.put("marks", List.of(absent));
+        var saved = assertStatus(200, client, base, marks, owner, "mark-class", batch);
+        assertEquals(1, saved.required("saved").asInt());
+        assertEquals(saved, assertStatus(200, client, base, marks, owner, "mark-class", batch));
+        assertStatus(409, client, base, marks, owner, "stale-mark", batch);
+        var report = assertStatus(200, client, base, register, owner, "absence", day).get(0);
+        assertEquals("2029-01-06", report.required("absenceDates").get(0).asText());
+        batch.put("marks", List.of(Map.of("enrollmentId", enrollment, "mark", "LATE", "revision", 1)));
+        assertStatus(200, client, base, marks, owner, "correct-mark", batch);
+        var corrected = assertStatus(200, client, base, register, owner, "corrected", day).get(0);
+        assertEquals(1, corrected.required("late").asInt());
+        assertTrue(corrected.required("absenceDates").isEmpty());
+        assertEquals(0, assertStatus(200, client, base, register, owner, "next-month",
+            Map.of("branchId", branch, "groupId", group, "date", "2029-02-01")).get(0).required("late").asInt());
+    }
+
     private static void verifyProfiles(HttpClient client, String base, String owner, UUID branch, UUID wrong,
             String otherTenant, String student) throws Exception {
         String search = "v1/students/search";
@@ -192,6 +226,7 @@ final class AdmissionEnrollmentProbe {
         assertEquals("ENROLLED", initialized.required("status").asText());
         assertEquals(5, initialized.required("version").longValue());
         assertEquals(2, initialized.required("demandCount").intValue());
+        verifyAttendance(client, base, firstAdmin, otherTenant, branch, group, enrollment);
         UUID feeAccount = UUID.fromString(initialized.required("feeAccountId").asText());
         assertEquals("INR", admin.queryForObject("""
             SELECT currency FROM finance.fee_account WHERE tenant_id=? AND id=? AND enrollment_id=?
