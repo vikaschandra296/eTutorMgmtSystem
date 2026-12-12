@@ -191,9 +191,48 @@ function cashier() {
     show(output, await request(cash + '/' + paymentId + '/allocation-requests', data, key)));
 }
 
+function receiptText(result, paymentId) {
+  const fields = ['paymentId', 'receiptNumber', 'receiptId', 'journalId', 'amount', 'currency'];
+  if (result.status !== 'SETTLED' || result.paymentId !== paymentId ||
+      fields.some(field => typeof result[field] !== 'string' || !result[field].trim() ||
+        /[\r\n]/.test(result[field]))) return null;
+  return [
+    'eTutor | Cash receipt',
+    'STAGING COPY - Synthetic data only',
+    '',
+    'Receipt number: ' + result.receiptNumber,
+    'Amount received: ' + result.currency + ' ' + result.amount,
+    'Payment status: Settled',
+    '',
+    'Payment ID: ' + result.paymentId,
+    'Receipt ID: ' + result.receiptId,
+    'Journal ID: ' + result.journalId,
+    '',
+    'This confirms cash collection. Fee allocation is a separate step.'
+  ].join('\r\n');
+}
+
+function showSettlement(output, result, paymentId) {
+  show(output, result);
+  const receipt = receiptText(result, paymentId);
+  if (!receipt) return;
+  output.append(button('Download receipt (.txt)', () => {
+    const link = element('a', '', {
+      download: 'receipt-' + result.receiptNumber.replace(/[^a-zA-Z0-9_-]/g, '_') + '.txt',
+      href: URL.createObjectURL(new Blob([receipt], { type: 'text/plain;charset=utf-8' }))
+    });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  }));
+}
+
 function approver() {
   form(card('Approve cash collection'), [branch, payment, date], 'Approve collection',
-    async ({ paymentId, ...data }, key, output) => show(output, await request(cash + '/' + paymentId + '/approval', data, key)));
+    async ({ paymentId, ...data }, key, output) => {
+      output.replaceChildren();
+      const result = await request(cash + '/' + paymentId + '/approval', data, key);
+      showSettlement(output, result, paymentId);
+    });
   const section = card('Allocation approval queue');
   form(section, [branch], 'Load pending requests', async ({ branchId }, _, output) => {
     const history = element('div', '', { role: 'status' });
