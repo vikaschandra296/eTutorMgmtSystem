@@ -181,11 +181,18 @@ final class AdmissionEnrollmentProbe {
         var plan = assertStatus(200, client, base, path, owner, "schedule", scope);
         assertEquals(2, plan.required("periods").size());
         assertEquals(4, plan.required("assignments").size());
+        slot.put("action", "RESCHEDULE");
+        slot.put("assignmentId", ids.get(0));
+        slot.put("id", scheduled.required("id").asText());
+        slot.put("revision", 1);
+        slot.put("day", 2);
+        assertStatus(200, client, base, change, owner, "move-lesson", slot);
+        assertStatus(409, client, base, change, owner, "stale-move", slot);
         var retire = Map.of("branchId", branch, "action", "EDIT_TEACHER", "id", alex,
             "name", "Alex", "email", "", "active", false, "revision", 1);
         assertStatus(409, client, base, change, owner, "still-teaching", retire);
         assertStatus(200, client, base, change, owner, "remove-period", Map.of("action", "REMOVE_PERIOD",
-            "branchId", branch, "id", scheduled.required("id").asText(), "revision", 1));
+            "branchId", branch, "id", scheduled.required("id").asText(), "revision", 2));
         assertStatus(200, client, base, change, owner, "retire", retire);
         assertStatus(409, client, base, change, owner, "stale-teacher", retire);
     }
