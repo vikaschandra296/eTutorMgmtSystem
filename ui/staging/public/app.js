@@ -21,7 +21,8 @@ async function request(path, data, key) {
   };
   const response = await fetch(path, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.detail ?? 'Request failed (' + response.status + ').');
+  if (!response.ok) throw Object.assign(new Error(result.detail ?? 'Request failed (' + response.status + ').'),
+    { status: response.status });
   return result;
 }
 
@@ -60,6 +61,8 @@ const payment = ['paymentId', 'Payment ID', { pattern: uuid }];
 const amount = ['amount', 'Amount (INR)', { inputmode: 'decimal', pattern: '[0-9]{1,15}(\\.[0-9]{1,4})?' }];
 const date = ['effectiveOn', 'Effective date', { type: 'date' }];
 const labels = {
+  studentNo: 'Student number', legalName: 'Legal name', preferredName: 'Preferred name',
+  startsOn: 'Enrollment start', groupId: 'Learning group ID', revision: 'Profile revision',
   id: 'Application ID', applicationNo: 'Application number', version: 'Revision', status: 'Status',
   enrollmentId: 'Enrollment ID', studentId: 'Student ID', feeAccountId: 'Fee account ID',
   demandCount: 'Fee demands created', expiresAt: 'Seat hold expires', paymentId: 'Payment ID',
@@ -84,6 +87,7 @@ function form(parent, fields, actionLabel, submit) {
   for (const [name, label, options] of fields) {
     const field = element('label', label);
     const input = element('input', '', { name, required: '', ...options });
+    if (options.value !== undefined) input.removeAttribute('required');
     const hint = element('small');
     input.addEventListener('invalid', () => {
       hint.textContent = input.validity.patternMismatch && options.pattern === uuid
@@ -116,10 +120,74 @@ function form(parent, fields, actionLabel, submit) {
   return node;
 }
 
+function students() {
+  const section = card('Student directory');
+  const results = element('div');
+  const detail = element('div');
+  let generation = 0;
+  async function openProfile(branchId, studentId) {
+    const current = ++generation;
+    detail.replaceChildren();
+    const profile = await request('/v1/students/profile', { branchId, studentId }, crypto.randomUUID());
+    if (current !== generation) return;
+    const summary = element('div', '', { class: 'result' });
+    show(summary, profile);
+    detail.append(element('h3', profile.legalName), summary,
+      element('p', 'These details apply to this branch. Clear a field to remove its value.'));
+    const editor = form(detail, [
+      ['preferredName', 'Preferred name', { maxlength: 100, value: profile.preferredName }],
+      ['guardianName', 'Guardian name', { maxlength: 150, value: profile.guardianName }],
+      ['guardianPhone', 'Guardian phone', { type: 'tel', pattern: '[+]?[0-9]{7,15}',
+        placeholder: '7–15 digits, optional +', maxlength: 16, value: profile.guardianPhone }]
+    ], 'Save profile', async (data, key, output) => {
+      output.replaceChildren();
+      const inputs = [...editor.querySelectorAll('input')];
+      inputs.forEach(input => { input.readOnly = true; });
+      try {
+        const saved = await request('/v1/students/profile/update',
+          { branchId, studentId, revision: profile.revision, ...data }, key);
+        Object.assign(profile, data, saved);
+        show(summary, profile);
+        output.textContent = 'Profile saved.';
+      } catch (error) {
+        if (error.status !== 409) throw error;
+        output.append(element('p', 'This profile changed. Copy any unsaved edits before reloading.'),
+          button('Reload profile', () => openProfile(branchId, studentId)));
+      } finally {
+        inputs.forEach(input => { input.readOnly = false; });
+      }
+    });
+    detail.scrollIntoView({ block: 'nearest' });
+  }
+  async function search(data) {
+    const current = ++generation;
+    detail.replaceChildren();
+    const page = await request('/v1/students/search', data, crypto.randomUUID());
+    if (current !== generation) return;
+    results.replaceChildren();
+    if (!page.items.length) results.append(element('p', 'No students found in this branch.'));
+    for (const item of page.items) {
+      const row = element('div', '', { class: 'queue-item' });
+      row.append(element('p', item.legalName + ' · ' + item.studentNo),
+        button('Open profile', () => openProfile(data.branchId, item.studentId)));
+      results.append(row);
+    }
+    if (page.nextStudentId) results.append(button('Next page', () =>
+      search({ ...data, afterStudentId: page.nextStudentId })));
+  }
+  form(section, [branch, ['query', 'Student number or name', { maxlength: 200 }]],
+    'Search students', async data => {
+      results.replaceChildren();
+      await search(data);
+    });
+  section.append(results, detail);
+}
+
 function owner() {
   const application = card('New application');
   const enrollment = card('Application progress');
   enrollment.append(element('p', 'Create an application to start.'));
+  students();
   const saved = sessionStorage.getItem('etutor-admission-progress');
   if (saved) {
     const { branchId, application, index } = JSON.parse(saved);
@@ -307,7 +375,7 @@ function dashboard(user) {
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
   const descriptions = {
-    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.'],
+    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.'],
     'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.'],
     'staging-approver': ['Check outstanding fees, review cash payments and download receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };

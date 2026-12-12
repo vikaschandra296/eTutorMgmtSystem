@@ -30,7 +30,7 @@ BEGIN
     END IF;
 
     EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), login_name);
-    EXECUTE format('GRANT USAGE ON SCHEMA institution, iam, academic, integration, platform, admission, finance TO %I', login_name);
+    EXECUTE format('GRANT USAGE ON SCHEMA institution, iam, academic, integration, platform, admission, finance, student TO %I', login_name);
 
     EXECUTE format('GRANT SELECT (tenant_id,id,code,name,status,version),
         INSERT (tenant_id,id,code,name,status,version) ON institution.branch TO %I', login_name);
@@ -68,6 +68,8 @@ BEGIN
         finance.approve_offline_cash(uuid,uuid,uuid,date),
         finance.request_offline_cash_allocation(uuid,uuid,uuid,uuid,numeric,date),
         finance.approve_offline_cash_allocation(uuid,uuid,uuid),
+        student.find_profiles(text,text,uuid,text,uuid,uuid),
+        student.save_profile(uuid,uuid,uuid,bigint,text,text,text),
         finance.fee_statement(text,text,uuid,uuid,uuid),
         finance.pending_offline_cash_allocations(text,text,uuid,timestamptz,uuid,integer) TO %I', login_name);
 

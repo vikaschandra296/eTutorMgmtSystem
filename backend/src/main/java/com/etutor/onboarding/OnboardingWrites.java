@@ -198,6 +198,12 @@ public class OnboardingWrites {
         return execute(auth, key, permission, input, resultType, status, create, resultId, branch, permission);
     }
 
+    public <T> T updateStudentProfile(Authentication auth, String key, UUID branch, List<?> input, Class<T> type,
+            BiFunction<UUID, UUID, T> update, java.util.function.Function<T, UUID> studentId) {
+        return execute(auth, key, "admission.application.enroll", input, type, 200, update, studentId,
+            java.util.Objects.requireNonNull(branch), "student.profile.update");
+    }
+
     private <T> T execute(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
             int status, BiFunction<UUID, UUID, T> create, java.util.function.Function<T, UUID> resultId,
             UUID branch, String operation) {

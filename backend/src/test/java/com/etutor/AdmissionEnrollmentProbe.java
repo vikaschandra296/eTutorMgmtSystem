@@ -111,6 +111,7 @@ final class AdmissionEnrollmentProbe {
         UUID enrollmentId = UUID.fromString(enrolled.required("enrollmentId").asText());
         assertEquals("ENROLLING", enrolled.required("status").asText());
         assertEquals(4, enrolled.required("version").longValue());
+        verifyProfiles(client, base, firstAdmin, branch, wrongBranch, otherTenant, enrolled.required("studentId").asText());
         assertStatus(409, client, base, conversion, firstAdmin, "duplicate-enrollment", enrollment);
         assertStatus(409, client, base, path(loser, "seat-reservation"), firstAdmin, "after-enrollment", approved);
         assertEquals("COMMITTED", admin.queryForObject("""
@@ -125,6 +126,34 @@ final class AdmissionEnrollmentProbe {
               AND payload->>'enrollmentId'=?
             """, Integer.class, tenant, winner, enrollmentId.toString()));
         verifyFeeInitialization(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, winner, enrollmentId, checker);
+    }
+
+    private static void verifyProfiles(HttpClient client, String base, String owner, UUID branch, UUID wrong,
+            String otherTenant, String student) throws Exception {
+        String search = "v1/students/search";
+        String profile = "v1/students/profile";
+        String update = profile + "/update";
+        var query = Map.of("branchId", branch, "query", "first-stud");
+        assertStatus(401, client, base, search, null, "anonymous", query);
+        assertStatus(400, client, base, search, owner, "empty-search", Map.of("branchId", branch, "query", " "));
+        var hit = assertStatus(200, client, base, search, owner, "lookup", query).required("items").get(0);
+        assertEquals(student, hit.required("studentId").asText());
+        assertFalse(hit.has("guardianPhone"));
+        var target = Map.of("branchId", branch, "studentId", student);
+        assertStatus(404, client, base, profile, otherTenant, "foreign-profile", target);
+        assertStatus(404, client, base, profile, owner, "wrong-branch", Map.of("branchId", wrong, "studentId", student));
+        assertEquals(0, assertStatus(200, client, base, profile, owner, "initial", target).required("revision").asInt());
+        var edit = Map.of("branchId", branch, "studentId", student, "preferredName", "DemoStudent",
+            "guardianName", "Test Guardian", "guardianPhone", "+911234567890", "revision", 0);
+        var saved = assertStatus(200, client, base, update, owner, "profile-save", edit);
+        assertEquals(saved, assertStatus(200, client, base, update, owner, "profile-save", edit));
+        assertStatus(409, client, base, update, owner, "stale-profile", edit);
+        var updated = assertStatus(200, client, base, profile, owner, "read-profile", target);
+        assertEquals(1, updated.required("revision").asInt());
+        assertEquals("Test Guardian", updated.required("guardianName").asText());
+        assertEquals("FIRST-STUDENT", updated.required("studentNo").asText());
+        assertEquals(1, assertStatus(200, client, base, search, owner, "by-name",
+            Map.of("branchId", branch, "query", "demostudent")).required("items").size());
     }
 
     private static void verifyFeeInitialization(JdbcTemplate admin, HttpClient client, String base,

@@ -26,3 +26,13 @@ For each role, select **Start Keycloak sign-in**, open the new device URL in a p
 7. Check the backend's separation of duties independently from the UI. The cashier should receive a forbidden response on approval and the approver should be unable to approve a payment they recorded themselves. Use disposable synthetic records for negative checks.
 
 The UI gives inline errors and reuses a command's idempotency key when retrying unchanged input within the form. Open a separate UI tab to work on another application without replacing the current one.
+
+## Student directory
+
+Apply V058 and reapply backend/src/main/resources/db/access/runtime-api.sql with the restricted runtime login configured. Restart the backend and staging UI. Sign in as staging-owner, open Student directory and enter a branch ID plus all or part of the student's number, legal name or preferred name. Open a result to see the most recent enrollment by start date in that branch. Save edits to the preferred name and guardian details. Empty strings clear those fields. A stale revision requires reloading before editing again.
+
+All three JSON endpoints use POST so names and contact details stay out of URLs. Access requires an active membership with admission.application.enroll and a grant for the requested branch.
+
+- /v1/students/search takes branchId, query and optional afterStudentId. Pass nextStudentId from the response to fetch another 20 students.
+- /v1/students/profile takes branchId and studentId.
+- /v1/students/profile/update takes branchId, studentId, revision, preferredName, guardianName and guardianPhone. Supply a fresh Idempotency-Key for each edit and reuse it for identical retries. A nonempty phone must have 7 to 15 digits with an optional leading plus sign.
