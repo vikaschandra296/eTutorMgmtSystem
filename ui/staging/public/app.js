@@ -67,8 +67,9 @@ const labels = {
   enrollmentId: 'Enrollment ID', studentId: 'Student ID', feeAccountId: 'Fee account ID',
   demandCount: 'Fee demands created', expiresAt: 'Seat hold expires', paymentId: 'Payment ID',
   amount: 'Amount', currency: 'Currency', receiptNumber: 'Receipt number', receiptId: 'Receipt ID',
-  journalId: 'Journal ID', requestId: 'Allocation request ID', demandId: 'Fee demand ID',
-  outstanding: 'Outstanding', allocated: 'Applied to fees', dueOn: 'Due date', recordedAt: 'Recorded at',
+  journalId: 'Journal ID', requestId: 'Request ID', demandId: 'Fee demand ID',
+  reliefTotal: 'Approved fee reductions', category: 'Category', basis: 'Calculation', reason: 'Reason',
+  requestedAt: 'Requested', decidedAt: 'Decided', outstanding: 'Outstanding', allocated: 'Applied to fees', dueOn: 'Due date', recordedAt: 'Recorded at',
   effectiveOn: 'Effective date'
 };
 
@@ -86,7 +87,12 @@ function form(parent, fields, actionLabel, submit) {
   const node = element('form');
   for (const [name, label, options] of fields) {
     const field = element('label', label);
-    const input = element('input', '', { name, required: '', ...options });
+    const { choices, ...attributes } = options;
+    const input = element(choices ? 'select' : 'input', '', { name, required: '', ...attributes });
+    if (choices) {
+      input.append(element('option', 'Choose…', { value: '' }));
+      for (const [value, title] of choices) input.append(element('option', title, { value }));
+    }
     if (options.value !== undefined) input.removeAttribute('required');
     const hint = element('small');
     input.addEventListener('invalid', () => {
@@ -366,6 +372,29 @@ function admissionProgress(section, branchId, created, startIndex = 0) {
   next(startIndex);
 }
 
+function requestRelief() {
+  const section = card('Fee reductions');
+  section.append(element('p', 'Percentages use the original fee. Enter 10 for 10%. Approval is required before the balance changes.'));
+  form(section, [branch, ['feeAccountId', 'Fee account ID', { pattern: uuid }],
+    ['demandId', 'Fee demand ID', { pattern: uuid }],
+    ['category', 'Category', { choices: [['CONCESSION','Concession'], ['DISCOUNT','Discount'], ['SCHOLARSHIP','Scholarship']] }],
+    ['basis', 'Calculation', { choices: [['FIXED','Fixed amount'], ['PERCENT','Percentage of original fee']] }],
+    ['value', 'Amount or percentage', { ...amount[2], maxlength: 20 }],
+    ['reason', 'Reason or award reference', { maxlength: 250 }]
+  ], 'Request approval', async (data, key, output) => {
+    output.replaceChildren();
+    if (Number(data.value) <= 0 || (data.basis === 'PERCENT' && Number(data.value) > 100)) {
+      throw new Error('Enter a positive amount or a percentage up to 100.');
+    }
+    try {
+      show(output, await request('/v1/finance/relief', data, key));
+    } catch (error) {
+      if (error.status === 409) throw new Error('Check the outstanding amount and any pending request in this category.');
+      throw error;
+    }
+  });
+}
+
 function cashier() {
   form(card('Record cash collection'), [branch, ['feeAccountId', 'Fee account ID', { pattern: uuid }],
     ['cashReference', 'Cash reference', { maxlength: 64, pattern: '[A-Za-z0-9][A-Za-z0-9._\\/\\-]{0,63}' }],
@@ -373,6 +402,7 @@ function cashier() {
   form(card('Request allocation'), [branch, payment, ['demandId', 'Fee demand ID', { pattern: uuid }],
     amount, date], 'Request allocation', async ({ paymentId, ...data }, key, output) =>
     show(output, await request(cash + '/' + paymentId + '/allocation-requests', data, key)));
+  requestRelief();
 }
 
 function receiptText(result, paymentId) {
@@ -429,8 +459,37 @@ function feeStatement() {
           show(row, demand);
           view.append(row);
         }
+        view.append(element('h3', 'Concessions, discounts and scholarships'));
+        if (!result.adjustments?.length) view.append(element('p', 'No fee reduction requests.'));
+        for (const award of result.adjustments || []) {
+          const row = element('div', '', { class: 'queue-item' });
+          show(row, award);
+          if (award.basis === 'PERCENT') row.append(element('p', award.value + '% of the original fee'));
+          if (award.canReview) {
+            const controls = element('div');
+            for (const decision of ['APPROVED', 'REJECTED']) {
+              const label = decision === 'APPROVED' ? 'Approve' : 'Reject';
+              const key = crypto.randomUUID();
+              controls.append(button(label, async () => {
+                if (!confirm(label + ' ' + award.category.toLowerCase() + ' of ' + result.currency + ' ' + award.amount + '?')) return;
+                controls.hidden = true;
+                try {
+                  await request('/v1/finance/relief/decision', { ...data, requestId: award.requestId, decision }, key);
+                } catch (error) {
+                  controls.hidden = false;
+                  if (error.status === 409) throw new Error('The balance or request changed. Reload the statement before deciding.');
+                  throw error;
+                }
+                view.replaceChildren(element('p', 'Decision saved. Reload the statement if the balance does not refresh.'));
+                await loadPage(cursor);
+              }));
+            }
+            row.append(controls);
+          }
+          view.append(row);
+        }
         view.append(element('h3', 'Cash payments'),
-          element('p', 'Only payments applied to a fee demand reduce the outstanding balance.'));
+          element('p', 'Applied payments and approved fee reductions both reduce the outstanding balance.'));
         if (!result.payments.length) view.append(element('p', 'No cash payments on this page.'));
         for (const payment of result.payments) {
           const row = element('div', '', { class: 'queue-item' });
@@ -491,8 +550,8 @@ function dashboard(user) {
   const home = element('div', '', { class: 'home' });
   const descriptions = {
     'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.'],
-    'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.'],
-    'staging-approver': ['Check outstanding fees, review cash payments and download receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
+    'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.', 'Request a concession, discount or scholarship.'],
+    'staging-approver': ['Review fee reductions, balances, payments and receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };
   const names = ['Dashboard', ...tasks.map(task => task.querySelector('h2').textContent)];
   selectTask = index => {

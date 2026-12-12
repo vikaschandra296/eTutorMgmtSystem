@@ -128,6 +128,70 @@ final class AdmissionEnrollmentProbe {
         verifyFeeInitialization(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, winner, enrollmentId, checker);
     }
 
+    private static void verifyRelief(JdbcTemplate admin, HttpClient client, String base, String maker, String approver,
+            UUID tenant, UUID branch, UUID checkerRole, UUID account, UUID demand, String statement, String expected) throws Exception {
+        String path = "v1/finance/relief";
+        String decide = path + "/decision";
+        var request = new java.util.HashMap<String,Object>(Map.of("branchId", branch, "feeAccountId", account,
+            "demandId", demand, "category", "DISCOUNT", "basis", "PERCENT", "value", "10", "reason", "Test award"));
+        assertStatus(403, client, base, path, maker, "no-award", request);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT r.tenant_id,r.id,p.code FROM iam.role r
+            CROSS JOIN (VALUES ('finance.relief.request'),('finance.relief.decide')) p(code)
+            WHERE r.tenant_id=? AND r.code='INSTITUTION_ADMIN'
+            """, tenant);
+        admin.update("INSERT INTO iam.role_permission VALUES (?,?,'finance.relief.decide')", tenant, checkerRole);
+        var pending = assertStatus(202, client, base, path, maker, "discount", request);
+        assertEquals(pending, assertStatus(202, client, base, path, maker, "discount", request));
+        assertStatus(409, client, base, path, maker, "duplicate-discount", request);
+        request.put("category", "SCHOLARSHIP");
+        request.put("value", "101");
+        assertStatus(400, client, base, path, maker, "bad-rate", request);
+        request.put("value", "100");
+        var scholarship = assertStatus(202, client, base, path, maker, "scholarship", request);
+        var decision = new java.util.HashMap<String,Object>(Map.of("branchId", branch, "feeAccountId", account,
+            "requestId", pending.required("requestId").asText(), "decision", "APPROVED"));
+        var before = readQueue(200, client, statement, approver);
+        assertEquals(2, before.required("adjustments").size());
+        assertStatus(403, client, base, decide, maker, "self", decision);
+        var approved = assertStatus(200, client, base, decide, approver, "approve-discount", decision);
+        assertEquals(approved, assertStatus(200, client, base, decide, approver, "approve-discount", decision));
+        decision.put("requestId", scholarship.required("requestId").asText());
+        assertStatus(409, client, base, decide, approver, "excess", decision);
+        decision.put("decision", "REJECTED");
+        assertStatus(200, client, base, decide, approver, "reject", decision);
+        request.put("category", "CONCESSION");
+        request.put("basis", "FIXED");
+        request.put("value", "5");
+        var concession = assertStatus(202, client, base, path, maker, "concession", request);
+        decision.put("requestId", concession.required("requestId").asText());
+        decision.put("decision", "APPROVED");
+        assertStatus(200, client, base, decide, approver, "approve-concession", decision);
+        var after = readQueue(200, client, statement, approver);
+        var total = new java.math.BigDecimal(expected).add(new java.math.BigDecimal("5.0000"));
+        assertEquals(total.toPlainString(), after.required("reliefTotal").asText());
+        assertEquals(before.required("allocated"), after.required("allocated"));
+        // A stale full-price allocation must fail before the original payment cap check.
+        admin.execute(("""
+            DO $test$
+            DECLARE school uuid := '%s'; fee uuid := '%s'; charge uuid := '%s';
+            BEGIN
+                PERFORM set_config('app.tenant_id',school::text,true);
+                INSERT INTO finance.allocation(tenant_id,payment_id,demand_id,account_id,amount)
+                SELECT school,p.id,charge,fee,d.amount FROM finance.payment p JOIN finance.demand d
+                    ON d.tenant_id=p.tenant_id AND d.account_id=p.account_id
+                WHERE p.tenant_id=school AND p.account_id=fee AND d.id=charge LIMIT 1;
+                RAISE EXCEPTION 'Adjusted fee cap was ignored';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM <> 'Allocation exceeds adjusted fee' THEN RAISE; END IF;
+            END
+            $test$;
+            """).formatted(tenant, account, demand));
+        assertEquals(new java.math.BigDecimal(before.required("outstanding").asText()).subtract(total).toPlainString(),
+            after.required("outstanding").asText());
+    }
+
     private static void verifyAttendance(HttpClient client, String base, String owner, String other,
             UUID branch, UUID group, UUID enrollment) throws Exception {
         String register = "v1/attendance/register";
@@ -539,6 +603,8 @@ final class AdmissionEnrollmentProbe {
         assertEquals("125.2500", afterPosting.required("allocated").asText());
         assertEquals(new java.math.BigDecimal(beforePosting.required("outstanding").asText())
             .subtract(new java.math.BigDecimal("125.2500")).toPlainString(), afterPosting.required("outstanding").asText());
+        verifyRelief(admin, client, base, maker, checkerToken, tenant, branch, checkerRole, statementAccount,
+            firstWon ? demands.getLast() : demands.getFirst(), statement, firstWon ? "22.5750" : "12.5250");
         assertEquals("POSTED", posted.required("status").asText());
         assertEquals(demand.toString(), posted.required("demandId").asText());
         assertEquals(List.of(originalLiability + "=125.2500/0.0000", revenue + "=0.0000/125.2500"), admin.queryForList("""

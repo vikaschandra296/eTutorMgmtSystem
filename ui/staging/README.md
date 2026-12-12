@@ -11,7 +11,7 @@ Open http://127.0.0.1:18081 in the Windows browser. The gateway defaults to the 
 
 ## Browser acceptance
 
-Prepare a synthetic branch and learning group with an available seat, a published synthetic fee structure, authorized staging users with the staging tenant claim, and the branch accounting mappings. Save the branch, group, and fee structure IDs for the walkthrough. The existing staging API accepts record IDs. It currently provides an allocation queue and requires an external lookup for the fee demand ID.
+Prepare a synthetic branch and learning group with an available seat, a published synthetic fee structure, authorized staging users with the staging tenant claim, and the branch accounting mappings. Save the branch, group, and fee structure IDs for the walkthrough. The existing staging API accepts record IDs. It currently provides an allocation queue and shows demand IDs on the approver’s fee statement.
 
 For each role, select **Start Keycloak sign-in**, open the new device URL in a private window, complete Keycloak sign-in with the specified test user, then select **Finish sign-in** in the UI. Close all windows in the private session between users so Keycloak starts a new sign-in. The gateway stores the access token in memory and discards it on UI sign-out or expiry.
 
@@ -42,3 +42,13 @@ All three JSON endpoints use POST so names and contact details stay out of URLs.
 Apply V059, reapply runtime-api.sql, then restart the backend and UI. Use synthetic records only. Staff with enrollment permission and a matching branch grant can open Attendance as staging-owner. Choose the branch, learning group and date. The staging register accepts future dates for test cohorts. Bulk present fills empty marks only. Save updates the monthly report. The absence filter shows students with recorded absences and dates. Attendance percentage is (present + late) / (present + late + absent). Unmarked days and excused days do not count.
 
 POST /v1/attendance/register takes branchId, groupId and date (YYYY-MM-DD). It returns daily and monthly data by enrollment. POST /v1/attendance/marks adds a marks array of 1–1000 unique enrollmentId, mark and revision entries. Marks are PRESENT, ABSENT, LATE or EXCUSED. Start at revision zero. Reuse the Idempotency-Key for identical retries. Reload after a 409 before correcting marks.
+
+## Concessions, discounts and scholarships
+
+Apply V060, reapply runtime-api.sql and restart the API and UI. Assign finance.relief.request to the cashier role and finance.relief.decide to a separate approver role with finance.offline_collection.approve_allocation for statement access. Both need a matching branch grant. No new business permissions are granted automatically.
+
+1. As cashier, open Fee reductions. Select the category, fixed amount or percentage of the original demand, and a reason. Use a reference instead of sensitive personal details.
+2. As approver, open Fee balance and payments for the same branch and account. Review the demand ID, reason, category and computed amount. Approve or reject once. The requester cannot decide their own request.
+3. Check the statement. Only approved reductions lower the fee due. Original charges, cash totals and receipts stay unchanged. Percentages round to four decimal places. Only one pending request per category and demand is allowed. Decisions are final in this version. Scholarships are fee reductions without a disbursement or external sponsor payment.
+
+POST /v1/finance/relief accepts branchId, feeAccountId, demandId, category (CONCESSION, DISCOUNT, SCHOLARSHIP), basis (FIXED, PERCENT), decimal string value and reason. POST /v1/finance/relief/decision accepts branchId, feeAccountId, requestId and decision (APPROVED, REJECTED). Reuse the same Idempotency-Key for an identical retry. The fee statement includes adjustments and reliefTotal.

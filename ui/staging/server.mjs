@@ -22,8 +22,8 @@ const queue = cash + '/allocation-requests';
 const routes = {
   'staging-owner': new RegExp('^/v1/attendance/(?:register|marks)$|^/v1/students/(?:search|profile|profile/update)$|^' + admissions +
     '(?:/' + id + '/(?:submission|review|approval|seat-reservation|enrollment|fee-initialization))?$'),
-  'staging-cashier': new RegExp('^' + cash + '(?:/' + id + '/allocation-requests)?$'),
-  'staging-approver': new RegExp('^(?:' + cash + '/' + id + '/approval|' + queue + '/' + id + '/approval)$')
+  'staging-cashier': new RegExp('^/v1/finance/relief$|^' + cash + '(?:/' + id + '/allocation-requests)?$'),
+  'staging-approver': new RegExp('^/v1/finance/relief/decision$|^(?:' + cash + '/' + id + '/approval|' + queue + '/' + id + '/approval)$')
 };
 const assets = new Map(await Promise.all([
   ['/', 'index.html', 'text/html'],
