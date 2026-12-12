@@ -88,8 +88,8 @@ function form(parent, fields, actionLabel, submit) {
   const node = element('form');
   for (const [name, label, options] of fields) {
     const field = element('label', label);
-    const { choices, ...attributes } = options;
-    const input = element(choices ? 'select' : 'input', '', { name, required: '', ...attributes });
+    const { choices, multiline, ...attributes } = options;
+    const input = element(choices ? 'select' : multiline ? 'textarea' : 'input', '', { name, required: '', ...attributes });
     if (choices) {
       input.append(element('option', 'Choose…', { value: '' }));
       for (const [value, title] of choices) input.append(element('option', title, { value }));
@@ -671,6 +671,131 @@ function academicCalendar() {
   }
 }
 
+function homework() {
+  const section = card('Homework and assignments');
+  const view = element('div');
+  const path = '/v1/academic/homework';
+  let generation = 0;
+  const filters = form(section, [branch, ['month', 'Due month', { type: 'month', pattern: '[0-9]{4}-[0-9]{2}' }]],
+    'Load assignments', query => load(query));
+  filters.addEventListener('input', () => { generation++; view.replaceChildren(); });
+  section.append(view);
+
+  async function load(query, selected, feedback = '') {
+    const current = ++generation;
+    view.replaceChildren(element('p', feedback || 'Loading assignments…', { role: 'status' }));
+    const data = await request(path, { ...query, ...(selected && { id: selected }) }, crypto.randomUUID());
+    if (current !== generation) return;
+    view.replaceChildren(element('p', feedback, { role: 'status' }));
+    const editor = element('div');
+    const list = element('div');
+    const detail = element('div');
+    const filter = element('select', '', { 'aria-label': 'Filter assignments' });
+    for (const [value,label] of [['ALL','All assignments'],['OVERDUE','Overdue work'],['DRAFT','Drafts']]) {
+      filter.append(element('option', label, { value }));
+    }
+    let saving = false;
+
+    async function change(action, fields, key, message) {
+      if (saving || current !== generation) return;
+      saving = true;
+      try {
+        const saved = await request(path + '/change', { branchId: query.branchId, action, ...fields }, key);
+        if (current === generation) {
+          const scope = fields.due ? { ...query, month: fields.due.slice(0,7) } : query;
+          filters.elements.month.value = scope.month;
+          await load(scope, saved.id, message);
+        }
+      } catch (error) {
+        if (error.status === 409) throw new Error('Reload to check for changes. Publishing also requires at least one eligible student.');
+        if (error.status === 404) throw new Error('Check the class, academic year or student roster, then reload.');
+        throw error;
+      } finally {
+        saving = false;
+      }
+    }
+
+    function edit(item) {
+      editor.replaceChildren(element('h3', item ? 'Edit draft' : 'New assignment'));
+      if (!data.subjects.length) {
+        editor.append(element('p', 'Assign a subject to a class in Teachers and timetable first.'));
+        return;
+      }
+      const node = form(editor, [
+        ['choice', 'Class and subject', { choices: data.subjects.map((subject, index) =>
+          [String(index), [subject.class, subject.year, subject.subject].join(' · ')]) }],
+        ['title', 'Title', { maxlength: 120 }],
+        ['due', 'Due date', { type: 'date' }],
+        ['instructions', 'Instructions', { multiline: true, rows: 4, maxlength: 2000 }]
+      ], 'Save draft', ({ choice, ...fields }, key) => {
+        const { groupId, subject } = data.subjects[Number(choice)];
+        return change(item ? 'EDIT' : 'CREATE', { ...fields, groupId, subject,
+          ...(item && { id: item.id, revision: item.revision }) }, key, 'Draft saved.');
+      });
+      node.elements.due.value = item?.due || query.month + '-01';
+      if (item) {
+        const choice = data.subjects.findIndex(subject => subject.groupId === item.groupId && subject.subject === item.subject);
+        node.elements.choice.value = choice < 0 ? '' : String(choice);
+        node.elements.namedItem('title').value = item.title;
+        node.elements.instructions.value = item.instructions;
+      }
+      node.elements.namedItem('title').focus();
+    }
+
+    function display() {
+      list.replaceChildren();
+      const items = data.items.filter(item => filter.value === 'OVERDUE' ? item.overdue && item.completed < item.total :
+        filter.value === 'DRAFT' ? !item.published : true);
+      if (!items.length) list.append(element('p', 'No assignments in this view.'));
+      for (const item of items) {
+        const row = element('div', '', { class: 'queue-item' });
+        const status = !item.published ? 'Draft' : item.completed + '/' + item.total + ' completed' +
+          (item.overdue && item.completed < item.total ? ' · Overdue' : '');
+        row.append(element('strong', item.title), element('p', [item.class,item.subject,item.due,status].join(' · ')),
+          button('Open assignment', () => load(query, item.id)));
+        list.append(row);
+      }
+    }
+
+    view.append(button('New assignment', () => edit()), editor, filter, list, detail);
+    filter.addEventListener('change', display);
+    display();
+    const item = data.items.find(entry => entry.id === selected);
+    if (!item) return;
+    detail.append(element('h3', item.title), element('p', item.instructions, { class: 'homework-instructions' }));
+    const scope = { id: item.id, revision: item.revision };
+    if (!item.published) {
+      const key = crypto.randomUUID();
+      detail.append(button('Edit draft', () => edit(item)), button('Publish assignment', () => {
+        if (confirm('Publish this draft and capture the current class roster?')) {
+          return change('PUBLISH', scope, key, 'Assignment published.');
+        }
+      }));
+      return;
+    }
+    const students = data.students.map(student => {
+      const label = element('label', student.name + ' · ' + student.number, { class: 'attendance-row' });
+      const checkbox = element('input', '', { type: 'checkbox', 'aria-label': 'Completed for ' + student.number });
+      checkbox.checked = student.completed;
+      label.append(checkbox);
+      detail.append(label);
+      return { student, checkbox };
+    });
+    let lastMarks;
+    let key;
+    detail.append(button('Save completion', () => {
+      const marks = students.filter(({ student, checkbox }) => student.completed !== checkbox.checked)
+        .map(({ student, checkbox }) => ({ id: student.id, completed: checkbox.checked }));
+      if (!marks.length) return;
+      if (marks.length > 500) throw new Error('Save up to 500 changes at a time.');
+      const fingerprint = JSON.stringify(marks);
+      if (fingerprint !== lastMarks) key = crypto.randomUUID();
+      lastMarks = fingerprint;
+      return change('COMPLETE', { ...scope, marks }, key, 'Completion saved.');
+    }));
+  }
+}
+
 function owner() {
   const application = card('New application');
   const enrollment = card('Application progress');
@@ -680,6 +805,7 @@ function owner() {
   teachingPlan();
   examinations();
   academicCalendar();
+  homework();
   const saved = sessionStorage.getItem('etutor-admission-progress');
   if (saved) {
     const { branchId, application, index } = JSON.parse(saved);
@@ -1009,7 +1135,7 @@ function dashboard(user) {
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
   const descriptions = {
-    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.', 'Schedule exams, record marks and publish report cards.', 'View and manage holidays, closures and school events.'],
+    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.', 'Schedule exams, record marks and publish report cards.', 'View and manage holidays, closures and school events.', 'Publish homework and track student completion.'],
     'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.', 'Request a concession, discount or scholarship.'],
     'staging-approver': ['Review fee reductions, balances, payments and receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };

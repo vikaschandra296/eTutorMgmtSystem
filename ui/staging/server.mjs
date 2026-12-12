@@ -20,7 +20,7 @@ const admissions = '/v1/admissions/applications';
 const cash = '/v1/finance/offline-collections';
 const queue = cash + '/allocation-requests';
 const routes = {
-  'staging-owner': new RegExp('^/v1/academic/calendar(?:/entry)?$|^/v1/academic/exams(?:/change)?$|^/v1/academic/timetable(?:/change)?$|^/v1/attendance/(?:register|marks)$|^/v1/students/(?:search|profile|profile/update)$|^' + admissions +
+  'staging-owner': new RegExp('^/v1/academic/homework(?:/change)?$|^/v1/academic/calendar(?:/entry)?$|^/v1/academic/exams(?:/change)?$|^/v1/academic/timetable(?:/change)?$|^/v1/attendance/(?:register|marks)$|^/v1/students/(?:search|profile|profile/update)$|^' + admissions +
     '(?:/' + id + '/(?:submission|review|approval|seat-reservation|enrollment|fee-initialization))?$'),
   'staging-cashier': new RegExp('^/v1/finance/relief$|^' + cash + '(?:/' + id + '/allocation-requests)?$'),
   'staging-approver': new RegExp('^/v1/finance/relief/decision$|^(?:' + cash + '/' + id + '/approval|' + queue + '/' + id + '/approval)$')
@@ -160,7 +160,7 @@ const server = createServer(async (req, res) => {
       }
       headers['Idempotency-Key'] = key;
       headers['Content-Type'] = 'application/json';
-      body = await readBody(req, ['/v1/attendance/marks','/v1/academic/exams/change'].includes(path) ? 131072 : 8192);
+      body = await readBody(req, ['/v1/attendance/marks','/v1/academic/exams/change','/v1/academic/homework/change'].includes(path) ? 131072 : 8192);
     }
     const response = await fetch(api + path + url.search, {
       method: req.method, headers, body, redirect: 'error', signal: AbortSignal.timeout(15000)

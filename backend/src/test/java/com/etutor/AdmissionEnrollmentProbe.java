@@ -234,6 +234,55 @@ final class AdmissionEnrollmentProbe {
             .required("entries").get(0).required("cancelled").asBoolean());
     }
 
+    private static void verifyHomework(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
+            UUID tenant, UUID branch, UUID group, UUID enrollment) throws Exception {
+        String board = "v1/academic/homework";
+        String change = board + "/change";
+        var month = Map.of("branchId",branch,"month","2029-02");
+        assertStatus(401, client, base, board, null, "homework-anonymous", month);
+        assertStatus(403, client, base, board, owner, "homework-denied", month);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'academic.homework.manage' FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(403, client, base, board, other, "homework-foreign", month);
+        var draft = Map.of("branchId",branch,"action","CREATE","groupId",group,"subject","Math",
+            "title","Fractions","instructions","Solve questions 1 to 5.","due","2029-02-02");
+        var saved = assertStatus(200, client, base, change, owner, "homework-create", draft);
+        assertEquals(saved, assertStatus(200, client, base, change, owner, "homework-create", draft));
+        var id = saved.required("id").asText();
+        var edit = new java.util.HashMap<String,Object>(draft);
+        edit.put("action","EDIT");
+        edit.put("id",id);
+        edit.put("revision",1);
+        edit.put("title","Equivalent fractions");
+        assertStatus(200, client, base, change, owner, "homework-edit", edit);
+        assertStatus(409, client, base, change, owner, "homework-edit-stale", edit);
+        var publish = Map.of("branchId",branch,"action","PUBLISH","id",id,"revision",2);
+        assertStatus(200, client, base, change, owner, "homework-publish", publish);
+        edit.put("revision",3);
+        assertStatus(409, client, base, change, owner, "homework-edit-published", edit);
+        var detail = Map.of("branchId",branch,"month","2029-02","id",id);
+        var roster = assertStatus(200, client, base, board, owner, "homework-roster", detail);
+        assertEquals(1, roster.required("items").get(0).required("total").asInt());
+        assertEquals(enrollment.toString(), roster.required("students").get(0).required("id").asText());
+        assertTrue(assertStatus(200, client, base, board, owner, "homework-list", month).required("students").isEmpty());
+        var marks = new java.util.HashMap<String,Object>(Map.of("branchId",branch,"id",id,"revision",3,
+            "action","COMPLETE","marks",List.of(Map.of("id",enrollment,"completed",true),
+                Map.of("id",UUID.randomUUID(),"completed",true))));
+        assertStatus(404, client, base, change, owner, "homework-atomic", marks);
+        marks.put("marks",List.of(Map.of("id",enrollment,"completed",true)));
+        assertStatus(200, client, base, change, owner, "homework-complete", marks);
+        assertStatus(409, client, base, change, owner, "homework-stale", marks);
+        assertEquals(1, assertStatus(200, client, base, board, owner, "homework-completed", detail)
+            .required("items").get(0).required("completed").asInt());
+        marks.put("revision",4);
+        marks.put("marks",List.of(Map.of("id",enrollment,"completed",false)));
+        assertStatus(200, client, base, change, owner, "homework-reopen", marks);
+        assertFalse(assertStatus(200, client, base, board, owner, "homework-pending", detail)
+            .required("students").get(0).required("completed").asBoolean());
+    }
+
     private static void verifyExams(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
             UUID tenant, UUID branch, UUID group, UUID enrollment) throws Exception {
         String list = "v1/academic/exams";
@@ -470,6 +519,7 @@ final class AdmissionEnrollmentProbe {
         assertEquals("ENROLLED", initialized.required("status").asText());
         assertEquals(5, initialized.required("version").longValue());
         assertEquals(2, initialized.required("demandCount").intValue());
+        verifyHomework(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, enrollment);
         verifyExams(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, enrollment);
         verifyAttendance(client, base, firstAdmin, otherTenant, branch, group, enrollment);
         UUID feeAccount = UUID.fromString(initialized.required("feeAccountId").asText());

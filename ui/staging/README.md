@@ -86,3 +86,9 @@ Scored results below the configured pass mark fail. Passing grades are A at 90%,
 Apply V064 and reapply runtime-api.sql. Grant academic.calendar.manage to the designated role and assign a branch grant. In Academic calendar, load a branch and month, then add holidays, closures or school events. Date ranges are inclusive and must fit the selected academic year. Cancelled entries remain visible with a status. Calendar entries are informational and do not move classes or exams automatically.
 
 POST /v1/academic/calendar accepts branchId and month (YYYY-MM). POST /v1/academic/calendar/entry accepts branchId, revision, cancelled, yearId, category, title, start, end and description. Create at revision zero. Edits add id and use the displayed revision. Cancellation sends branchId, id, revision and cancelled=true. Reuse the Idempotency-Key for identical retries.
+
+## Homework and assignments
+
+Apply V065 and reapply runtime-api.sql. Grant academic.homework.manage to designated staff with a branch grant. Open Homework and assignments, load a branch and due month, then create a draft for a class with a timetable subject assignment. The due date must fall in that class's academic year. Publication freezes the assignment details and captures active enrollments that start on or before the due date. The staff screen tracks completion and allows corrections. Incomplete work becomes overdue after its due date in Asia/Kolkata. Publication makes the assignment available in the staff workflow. Student submissions and family delivery require separate channels.
+
+POST /v1/academic/homework accepts branchId, month (YYYY-MM) and optional id for the roster and instructions. POST /v1/academic/homework/change uses branchId and action. CREATE takes groupId, subject, title, due and instructions. EDIT adds id and revision. PUBLISH takes id and revision. COMPLETE adds marks with unique enrollment IDs and boolean completed values. Write requests require an Idempotency-Key.
