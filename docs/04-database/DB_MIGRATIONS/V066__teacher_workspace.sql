@@ -289,6 +289,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE
     tenant uuid := nullif(current_setting('app.tenant_id',true),'')::uuid;
     reviewer uuid;
+    manager boolean;
 BEGIN
     SELECT m.id INTO reviewer FROM iam.membership m
     WHERE m.tenant_id=tenant AND m.issuer=actor_issuer AND m.subject=actor_subject AND m.status='ACTIVE'
@@ -309,11 +310,11 @@ BEGIN
         RAISE EXCEPTION 'Branch unavailable' USING ERRCODE='23503';
     END IF;
 
-    manager := academic.teaching_permission(viewer,'academic.homework.manage');
+    manager := academic.teaching_permission(reviewer,'academic.homework.manage');
     IF selected IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM academic.homework h
         WHERE h.tenant_id=tenant AND h.branch_id=target_branch AND h.id=selected
-          AND (manager OR academic.teacher_scope(viewer,target_branch,h.group_id,h.subject))
+          AND (manager OR academic.teacher_scope(reviewer,target_branch,h.group_id,h.subject))
     ) THEN RAISE EXCEPTION 'Assignment unavailable' USING ERRCODE='23503'; END IF;
     RETURN jsonb_build_object(
         'subjects',coalesce((SELECT jsonb_agg(to_jsonb(subjects) ORDER BY subjects.class,subjects.subject)
@@ -322,7 +323,7 @@ BEGIN
                 JOIN academic.learning_group g ON g.tenant_id=a.tenant_id AND g.id=a.group_id
                 JOIN academic.academic_year y ON y.tenant_id=g.tenant_id AND y.id=g.year_id
                 WHERE a.tenant_id=tenant AND a.branch_id=target_branch
-                  AND (manager OR academic.teacher_scope(viewer,target_branch,g.id,a.subject_name))
+                  AND (manager OR academic.teacher_scope(reviewer,target_branch,g.id,a.subject_name))
                   AND y.starts_on<month_start+interval '1 month' AND y.ends_on>=month_start) subjects),'[]'::jsonb),
         'items',coalesce((SELECT jsonb_agg(jsonb_build_object(
             'id',h.id,'groupId',h.group_id,'class',g.code,'subject',h.subject,'title',h.title,
@@ -336,7 +337,7 @@ BEGIN
             ORDER BY h.due_on,h.title,h.id)
             FROM academic.homework h JOIN academic.learning_group g ON g.tenant_id=h.tenant_id AND g.id=h.group_id
             WHERE h.tenant_id=tenant AND h.branch_id=target_branch
-              AND (manager OR academic.teacher_scope(viewer,target_branch,h.group_id,h.subject))
+              AND (manager OR academic.teacher_scope(reviewer,target_branch,h.group_id,h.subject))
               AND (h.id=selected OR (h.due_on>=month_start AND h.due_on<month_start+interval '1 month'))),'[]'::jsonb),
         'students',coalesce((SELECT jsonb_agg(jsonb_build_object('id',e.id,'number',p.student_no,
             'name',p.legal_name,'completed',c.completed_at IS NOT NULL) ORDER BY p.legal_name,p.student_no,e.id)
