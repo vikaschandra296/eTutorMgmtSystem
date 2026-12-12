@@ -21,6 +21,7 @@ async function request(path, data, key) {
   };
   const response = await fetch(path, options);
   const result = await response.json();
+  if (response.status === 401 && path.startsWith('/v1/')) render(null);
   if (!response.ok) throw Object.assign(new Error(result.detail ?? 'Request failed (' + response.status + ').'),
     { status: response.status });
   return result;
@@ -56,7 +57,7 @@ function button(label, action) {
 }
 
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
-const branch = ['branchId', 'Branch ID', { pattern: uuid }];
+const branch = ['branchId', 'Branch', { choices: [] }];
 const payment = ['paymentId', 'Payment ID', { pattern: uuid }];
 const amount = ['amount', 'Amount (INR)', { inputmode: 'decimal', pattern: '[0-9]{1,15}(\\.[0-9]{1,4})?' }];
 const date = ['effectiveOn', 'Effective date', { type: 'date' }];
@@ -841,6 +842,8 @@ function teacher() {
   examinations(true);
 }
 
+let admissionStorageKey;
+
 function owner() {
   const application = card('New application');
   const enrollment = card('Application progress');
@@ -851,7 +854,7 @@ function owner() {
   examinations();
   academicCalendar();
   homework();
-  const saved = sessionStorage.getItem('etutor-admission-progress');
+  const saved = sessionStorage.getItem(admissionStorageKey);
   if (saved) {
     const { branchId, application, index } = JSON.parse(saved);
     admissionProgress(enrollment, branchId, application, index);
@@ -888,7 +891,7 @@ function admissionProgress(section, branchId, created, startIndex = 0) {
   const actions = element('div');
   section.append(current, actions);
   function next(index) {
-    sessionStorage.setItem('etutor-admission-progress', JSON.stringify({ branchId, application: latest, index }));
+    sessionStorage.setItem(admissionStorageKey, JSON.stringify({ branchId, application: latest, index }));
     actions.replaceChildren();
     const step = steps[index];
     progress.replaceChildren(...['Draft', 'Submit', 'Review', 'Approve', 'Reserve seat', 'Enroll', 'Set up fees'].map((name, i) => {
@@ -1091,9 +1094,9 @@ function notifications(user) {
   const feedback = element('p', '', { role: 'status' });
   const feed = element('div');
   const choices = [['ALL','Inbox'], ['UNREAD','Unread'], ['SNOOZED','Snoozed']];
-  if (user.name === 'staging-owner') choices.push(['ADMISSION','Admissions'], ['ABSENCE','Absences']);
+  if (user.workspace === 'admissions') choices.push(['ADMISSION','Admissions'], ['ABSENCE','Absences']);
   else {
-    if (user.name === 'staging-approver') choices.push(['FEES','Fee reminders']);
+    if (user.workspace === 'approver') choices.push(['FEES','Fee reminders']);
     choices.push(['PAYMENT','Payment confirmations']);
   }
   let active;
@@ -1175,15 +1178,15 @@ function notifications(user) {
 
 let selectTask;
 function dashboard(user) {
-  const openInbox = user.name === 'staging-teacher' ? () => {} : notifications(user);
+  const openInbox = user.workspace === 'teacher' ? () => {} : notifications(user);
   const tasks = [...workspace.children];
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
   const descriptions = {
-    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.', 'Schedule exams, record marks and publish report cards.', 'View and manage holidays, closures and school events.', 'Publish homework and track student completion.'],
-    'staging-teacher': ['View your scheduled lessons.', 'Mark attendance for your assigned classes.', 'Assign homework and track completion.', 'Enter marks for your assigned classes and subjects.'],
-    'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.', 'Request a concession, discount or scholarship.'],
-    'staging-approver': ['Review fee reductions, balances, payments and receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
+    'admissions': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.', 'Schedule exams, record marks and publish report cards.', 'View and manage holidays, closures and school events.', 'Publish homework and track student completion.'],
+    'teacher': ['View your scheduled lessons.', 'Mark attendance for your assigned classes.', 'Assign homework and track completion.', 'Enter marks for your assigned classes and subjects.'],
+    'cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.', 'Request a concession, discount or scholarship.'],
+    'approver': ['Review fee reductions, balances, payments and receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };
   const names = ['Dashboard', ...tasks.map(task => task.querySelector('h2').textContent)];
   selectTask = index => {
@@ -1200,7 +1203,10 @@ function dashboard(user) {
   };
   names.forEach((name, i) => nav.append(button(name, () => selectTask(i - 1))));
   tasks.forEach((task, i) => {
-    const description = descriptions[user.name][i] ?? 'Choose a branch for updates. Snoozed reminders return tomorrow (India time).';
+    const name = names[i + 1];
+    const description = name === 'My access' ? 'See your workspaces and assigned branches.' :
+      name === 'Invite an administrator' ? 'Send a school administrator invitation.' :
+      descriptions[user.workspace][i] ?? 'Choose a branch for updates. Snoozed reminders return tomorrow (India time).';
     const link = element('button', '', { type: 'button' });
     link.append(element('span', '0' + (i + 1) + '     →'), element('strong', names[i+1]), element('span', description));
     link.onclick = () => selectTask(i);
@@ -1209,44 +1215,89 @@ function dashboard(user) {
   });
   workspace.prepend(home);
   workspace.before(nav);
-  selectTask(user.name === 'staging-owner' && sessionStorage.getItem('etutor-admission-progress') ? 1 : -1);
+  selectTask(user.workspace === 'admissions' && sessionStorage.getItem(admissionStorageKey) ? 1 : -1);
+}
+
+function staffAccess(user) {
+  const section = card('My access');
+  section.append(element('p', 'Workspaces: ' + user.roles.map(role => role.label).join(', ')));
+  section.append(element('p', 'Staff membership ID: ' + user.membershipId));
+  section.append(element('h3', 'Assigned branches'));
+  if (!user.branches.length) section.append(element('p', 'No branches are assigned to you.'));
+  else {
+    const list = element('ul');
+    for (const entry of user.branches) list.append(element('li', entry.name + ' (' + entry.code + ')'));
+    section.append(list);
+  }
+  if (user.permissions.includes('iam.branch.manage')) {
+    form(section, [branch, ['membershipId', 'Staff membership ID', { pattern: uuid }],
+      ['decision', 'Branch access', { choices: [['grant', 'Grant access'], ['revoke', 'Revoke access']] }]],
+    'Save branch access', async ({ branchId, membershipId, decision }, key, output) => {
+      const result = await request('/v1/institution/staff-access/branch',
+        { branchId, membershipId, enabled: decision === 'grant' }, key);
+      output.textContent = result.enabled ? 'Branch access granted.' : 'Branch access revoked.';
+    });
+  }
+  if (user.permissions.includes('iam.admin.invite')) {
+    form(card('Invite an administrator'), [['email', 'Email address', { type: 'email', maxlength: 254 }]],
+      'Create invitation', async (data, key, output) => {
+        const invitation = await request('/v1/institution/admin-invitations', data, key);
+        output.textContent = 'Invitation ' + invitation.status.toLowerCase() + ' · ' + invitation.invitationId;
+      });
+  }
 }
 
 title.tabIndex = -1;
-function render(user) {
+function render(user, selected = user?.roles[0]) {
   stopInbox?.();
   document.querySelector('nav')?.remove();
   account.replaceChildren();
   workspace.replaceChildren();
   if (user) {
-
-    account.append(element('span', user.role || user.name), button('Sign out', async () => {
+    admissionStorageKey = 'etutor-admission:' + user.tenantId + ':' + user.membershipId;
+    branch[2].choices = user.branches.map(entry => [entry.id, entry.name + ' (' + entry.code + ')']);
+    if (user.roles.length > 1) {
+      const picker = element('select', '', { 'aria-label': 'Workspace' });
+      for (const role of user.roles) picker.append(element('option', role.label, { value: role.id }));
+      picker.value = selected.id;
+      picker.addEventListener('change', () => render(user, user.roles.find(role => role.id === picker.value)));
+      account.append(picker);
+    } else {
+      account.append(element('span', selected.label));
+    }
+    if (user.displayName) account.append(element('span', user.displayName));
+    account.append(button('Sign out', async () => {
       await request('/sign-out', {});
-      sessionStorage.removeItem('etutor-admission-progress');
+      sessionStorage.removeItem(admissionStorageKey);
       render(null);
     }));
-    ({ 'staging-owner': owner, 'staging-cashier': cashier, 'staging-approver': approver, 'staging-teacher': teacher })[user.name]();
-    dashboard(user);
+    ({ admissions: owner, cashier, approver, teacher })[selected.id]();
+    staffAccess(user);
+    dashboard({ ...user, workspace: selected.id });
     return;
   }
   title.textContent = 'School operations';
-  const login = card('Sign in');
-  const instructions = element('div');
-  login.append(element('p', 'Use your admissions administrator, cashier, approver, or teacher staging account.'),
-    button('Start Keycloak sign-in', async () => {
-      const device = await request('/device/start', {});
-      instructions.replaceChildren(
-        element('p', 'Open the link in a private browser window for the account you want to test.'),
-        element('a', 'Open Keycloak', { href: device.verification, target: '_blank', rel: 'noreferrer', class: 'action' }),
-        element('p', 'Device code: ' + device.code),
-        button('Finish sign-in', async () => render((await request('/device/finish', {})).user))
-      );
-    }), instructions);
+  card('Sign in').append(button('Sign in to eTutor', async () => {
+    const signIn = await request('/auth/start', {});
+    window.location.assign(signIn.location);
+  }));
 }
 
 try {
-  render((await request('/session')).user);
+  const session = await request('/session');
+  render(session.user);
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('sign-in')) {
+    notice.textContent = {
+      retry: 'Sign-in could not be completed. Start a fresh sign-in.',
+      denied: 'This account has no active eTutor workspace.',
+      unavailable: 'Sign-in is unavailable. Check the identity provider and staging API.'
+    }[params.get('sign-in')] ?? '';
+    window.history.replaceState(null, '', '/');
+  } else if (session.detail) {
+    notice.textContent = session.detail;
+  }
 } catch (error) {
+  render(null);
   notice.textContent = error.message;
 }
-

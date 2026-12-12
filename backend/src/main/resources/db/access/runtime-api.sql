@@ -57,6 +57,7 @@ BEGIN
         ON integration.idempotency_request TO %I', login_name);
 
     EXECUTE format('GRANT EXECUTE ON FUNCTION platform.active_runtime_tenant(),
+        iam.set_staff_branch_access(uuid,uuid,uuid,boolean),
         platform.request_tenant_provisioning(text,text,text,bytea,text,text),
         platform.activate_tenant(text,text,uuid), platform.bootstrap_first_administrator(text,text,uuid,text),
         iam.accept_admin_invitation(uuid,text,text,text), iam.reissue_expired_admin_invitation(uuid),

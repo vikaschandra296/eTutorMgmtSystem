@@ -1,6 +1,7 @@
 package com.etutor.shared.security;
 
 import com.etutor.finance.OfflineCollectionController;
+import com.etutor.institution.StaffAccessController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.stream.Stream;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -38,7 +39,7 @@ public class ApiSecurityConfiguration {
             "/v1/platform/tenants/{tenantId}/first-admin-invitation",
             "/v1/institution/admin-invitations", "/v1/institution/admin-invitations/{invitationId}/acceptance",
             "/v1/institution/admin-invitations/{invitationId}/reissue",
-            "/v1/institution/branches",
+            "/v1/institution/branches", StaffAccessController.BRANCH_PATH,
             "/v1/academic/academic-years", "/v1/academic/programs", "/v1/academic/learning-groups",
             "/v1/admissions/applications", "/v1/admissions/applications/{applicationId}/submission",
             "/v1/admissions/applications/{applicationId}/review", "/v1/admissions/applications/{applicationId}/approval",
@@ -59,6 +60,7 @@ public class ApiSecurityConfiguration {
                 }
                 if (capacityEnabled) {
                     auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH, OfflineCollectionController.STATEMENT_PATH,
+                    auth.requestMatchers(HttpMethod.GET, StaffAccessController.PATH).authenticated();
                         OfflineCollectionController.ALLOCATION_QUEUE_PATH).authenticated();
                     auth.requestMatchers(capacityPatch).authenticated();
                     auth.requestMatchers(onboarding).authenticated();
