@@ -13,7 +13,8 @@ const sessions = new Map();
 const accounts = new Map(Object.entries({
   'staging-owner': 'Admissions administrator',
   'staging-cashier': 'Cashier',
-  'staging-approver': 'Approver'
+  'staging-approver': 'Approver',
+  'staging-teacher': 'Teacher'
 }));
 const id = '[0-9a-fA-F-]{36}';
 const admissions = '/v1/admissions/applications';
@@ -23,6 +24,7 @@ const routes = {
   'staging-owner': new RegExp('^/v1/academic/homework(?:/change)?$|^/v1/academic/calendar(?:/entry)?$|^/v1/academic/exams(?:/change)?$|^/v1/academic/timetable(?:/change)?$|^/v1/attendance/(?:register|marks)$|^/v1/students/(?:search|profile|profile/update)$|^' + admissions +
     '(?:/' + id + '/(?:submission|review|approval|seat-reservation|enrollment|fee-initialization))?$'),
   'staging-cashier': new RegExp('^/v1/finance/relief$|^' + cash + '(?:/' + id + '/allocation-requests)?$'),
+  'staging-teacher': /^\/v1\/(?:academic\/(?:teacher-workspace|homework(?:\/change)?|exams(?:\/change)?)|attendance\/(?:register|marks))$/,
   'staging-approver': new RegExp('^/v1/finance/relief/decision$|^(?:' + cash + '/' + id + '/approval|' + queue + '/' + id + '/approval)$')
 };
 const assets = new Map(await Promise.all([
@@ -139,7 +141,7 @@ const server = createServer(async (req, res) => {
       if (!grant.access_token) return respond(res, 401, { detail: 'Start a fresh device sign-in.' });
       const claims = JSON.parse(Buffer.from(grant.access_token.split('.')[1], 'base64url').toString());
       const role = accounts.get(claims.preferred_username);
-      if (!role) return respond(res, 403, { detail: 'Use one of the three staging test accounts.' });
+      if (!role) return respond(res, 403, { detail: 'Use a configured staging test account.' });
       const key = randomBytes(32).toString('hex');
       const user = { name: claims.preferred_username, role };
       sessions.set(key, { user, token: grant.access_token, expires: Date.now() + grant.expires_in * 1000 });
@@ -149,7 +151,7 @@ const server = createServer(async (req, res) => {
     if (!path.startsWith('/v1/')) return respond(res, 404, { detail: 'Page unavailable.' });
     if (!session?.token) return respond(res, 401, { detail: 'Sign in to continue.' });
     const canReadFinance = req.method === 'GET' && (path === queue || path === '/v1/finance/fee-statement') && session.user.name === 'staging-approver';
-    const canPost = req.method === 'POST' && (path === '/v1/notifications' || routes[session.user.name].test(path));
+    const canPost = req.method === 'POST' && ((path === '/v1/notifications' && session.user.name !== 'staging-teacher') || routes[session.user.name].test(path));
     if (!canReadFinance && !canPost) return respond(res, 403, { detail: 'This action is unavailable for your staging role.' });
     const headers = { Authorization: 'Bearer ' + session.token };
     let body;

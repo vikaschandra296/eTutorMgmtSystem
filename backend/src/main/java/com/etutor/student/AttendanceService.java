@@ -62,7 +62,7 @@ public class AttendanceService {
 
     public Saved save(Authentication auth, String key, UUID branch, UUID group, java.time.LocalDate date, JsonNode marks) {
         String payload = marks.toString();
-        return writes.markAttendance(auth, key, branch, List.of(branch, group, date.toString(), payload), Saved.class,
+        return writes.markAttendance(auth, key, branch, group, List.of(branch, group, date.toString(), payload), Saved.class,
             (tenant, member) -> new Saved(group, jdbc.queryForObject(
                 "SELECT student.mark_attendance(?,?,?,?,?::jsonb)", Integer.class,
                 member, branch, group, date, payload)), Saved::groupId);

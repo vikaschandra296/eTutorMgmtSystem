@@ -127,17 +127,39 @@ function form(parent, fields, actionLabel, submit) {
   return node;
 }
 
-function attendance() {
+function attendance(teacher = false) {
   const section = card('Attendance');
   const view = element('div');
-  const fields = [branch, ['groupId', 'Learning group ID', { pattern: uuid }],
+  let assignedBranch;
+  const fields = [branch, ['groupId', teacher ? 'Assigned class' : 'Learning group ID', teacher ? { choices: [] } : { pattern: uuid }],
     ['date', 'Register date', { type: 'date' }]];
   let dirty = false;
   let saving = false;
   const filter = form(section, fields, 'Load register', async data => {
     if (saving || (dirty && !confirm('Discard unsaved attendance changes?'))) return;
+    if (teacher && data.branchId !== assignedBranch) throw new Error('Load the assigned classes for this branch first.');
     await load(data);
   });
+  if (teacher) {
+    const group = filter.elements.groupId;
+    const branchInput = filter.elements.branchId;
+    const clear = () => {
+      assignedBranch = undefined;
+      group.replaceChildren(element('option', 'Load assigned classes first', { value: '' }));
+      view.replaceChildren();
+    };
+    branchInput.addEventListener('input', clear);
+    filter.before(button('Load assigned classes', async () => {
+      if (!branchInput.reportValidity()) return;
+      const branchId = branchInput.value.trim();
+      const workspace = await request('/v1/academic/teacher-workspace', { branchId }, crypto.randomUUID());
+      if (branchInput.value.trim() !== branchId) return;
+      assignedBranch = branchId;
+      group.replaceChildren(element('option', workspace.classes.length ? 'Choose class' : 'No assigned classes', { value: '' }),
+        ...workspace.classes.map(item => element('option', item.code + ' · ' + item.year, { value: item.id })));
+    }));
+    clear();
+  }
   section.append(view);
   filter.addEventListener('input', () => {
     if (!dirty && !saving) view.replaceChildren();
@@ -442,8 +464,8 @@ function teachingPlan() {
   }
 }
 
-function examinations() {
-  const section = card('Examinations and results');
+function examinations(teacher = false) {
+  const section = card(teacher ? 'Exam marks' : 'Examinations and results');
   const view = element('div');
   const endpoint = '/v1/academic/exams';
   let generation = 0;
@@ -481,7 +503,7 @@ function examinations() {
     for (const exam of data.exams) examSelect.append(element('option',
       [exam.date, exam.title, exam.subject, exam.class, exam.year].join(' · '), { value:exam.id }));
     examSelect.value = selected || '';
-    view.append(button('Schedule exam', () => {
+    if (!teacher) view.append(button('Schedule exam', () => {
       editor.replaceChildren();
       if (!data.subjects.length) {
         editor.append(element('p','Assign a subject to a class in Teachers and timetable first.'));
@@ -497,7 +519,8 @@ function examinations() {
         const { groupId,subject } = data.subjects[Number(choice)];
         return change('SCHEDULE',{ ...fields,groupId,subject },key);
       });
-    }),editor,examSelect,detail);
+    }),editor);
+    view.append(examSelect,detail);
 
     function reportCard(student) {
       const report = element('div', '', { id:'exam-print' });
@@ -532,13 +555,13 @@ function examinations() {
           const item = element('div','',{class:'queue-item'});
           item.append(element('p',row.name + ' · ' + row.number + ' · ' +
             (row.absent ? 'Absent' : row.score + ' / ' + exam.max + ' · Grade ' + row.grade)),
-            button('Open report card', () => reportCard(row)));
+            ...(!teacher ? [button('Open report card', () => reportCard(row))] : []));
           detail.append(item);
         }
         return;
       }
       const rosterKey = crypto.randomUUID();
-      detail.append(button('Add eligible students', () => change('ROSTER',fields,rosterKey)));
+    if (!teacher)   detail.append(button('Add eligible students', () => change('ROSTER',fields,rosterKey)));
       const inputs = exam.results.map(row => {
         const line = element('div','',{class:'queue-item'});
         line.append(element('strong',row.name + ' · ' + row.number));
@@ -570,7 +593,7 @@ function examinations() {
         previous = fingerprint;
         return change('MARK',{...fields,marks},marksKey);
       }));
-      if (exam.results.length && exam.results.every(row => row.score !== null || row.absent)) {
+      if (!teacher && exam.results.length && exam.results.every(row => row.score !== null || row.absent)) {
         const key = crypto.randomUUID();
         detail.append(button('Publish results', () => {
           if (inputs.some(({row,score,absent}) => row.absent !== absent.checked ||
@@ -794,6 +817,28 @@ function homework() {
       return change('COMPLETE', { ...scope, marks }, key, 'Completion saved.');
     }));
   }
+}
+
+function teacher() {
+  const section = card('My timetable');
+  const view = element('div');
+  const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  form(section, [branch], 'Load timetable', async data => {
+    view.replaceChildren();
+    const result = await request('/v1/academic/teacher-workspace', data, crypto.randomUUID());
+    view.append(element('h3', result.name));
+    if (!result.periods.length) view.append(element('p', 'No periods are scheduled for your assignments.'));
+    for (const period of result.periods) {
+      const row = element('div', '', { class: 'queue-item' });
+      row.append(element('strong', days[period.day - 1] + ' · ' + period.start + '–' + period.end),
+        element('p', [period.subject, period.class, period.year, period.room].join(' · ')));
+      view.append(row);
+    }
+  });
+  section.append(view);
+  attendance(true);
+  homework();
+  examinations(true);
 }
 
 function owner() {
@@ -1130,12 +1175,13 @@ function notifications(user) {
 
 let selectTask;
 function dashboard(user) {
-  const openInbox = notifications(user);
+  const openInbox = user.name === 'staging-teacher' ? () => {} : notifications(user);
   const tasks = [...workspace.children];
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
   const descriptions = {
     'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.', 'Schedule exams, record marks and publish report cards.', 'View and manage holidays, closures and school events.', 'Publish homework and track student completion.'],
+    'staging-teacher': ['View your scheduled lessons.', 'Mark attendance for your assigned classes.', 'Assign homework and track completion.', 'Enter marks for your assigned classes and subjects.'],
     'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.', 'Request a concession, discount or scholarship.'],
     'staging-approver': ['Review fee reductions, balances, payments and receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };
@@ -1179,14 +1225,14 @@ function render(user) {
       sessionStorage.removeItem('etutor-admission-progress');
       render(null);
     }));
-    ({ 'staging-owner': owner, 'staging-cashier': cashier, 'staging-approver': approver })[user.name]();
+    ({ 'staging-owner': owner, 'staging-cashier': cashier, 'staging-approver': approver, 'staging-teacher': teacher })[user.name]();
     dashboard(user);
     return;
   }
   title.textContent = 'School operations';
   const login = card('Sign in');
   const instructions = element('div');
-  login.append(element('p', 'Use your admissions administrator, cashier, or approver staging account.'),
+  login.append(element('p', 'Use your admissions administrator, cashier, approver, or teacher staging account.'),
     button('Start Keycloak sign-in', async () => {
       const device = await request('/device/start', {});
       instructions.replaceChildren(

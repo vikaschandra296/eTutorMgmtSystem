@@ -204,15 +204,36 @@ public class OnboardingWrites {
             java.util.Objects.requireNonNull(branch), "student.profile.update");
     }
 
-    public <T> T markAttendance(Authentication auth, String key, UUID branch, List<?> input, Class<T> type,
+    public <T> T markAttendance(Authentication auth, String key, UUID branch, UUID group, List<?> input, Class<T> type,
             BiFunction<UUID, UUID, T> update, java.util.function.Function<T, UUID> groupId) {
         return execute(auth, key, "admission.application.enroll", input, type, 200, update, groupId,
-            java.util.Objects.requireNonNull(branch), "attendance.mark");
+            java.util.Objects.requireNonNull(branch), "attendance.mark",
+            new TeachingScope("attendance", "MARK", group, null));
+    }
+
+    private record TeachingScope(String domain, String action, UUID target, String payload) {}
+
+    public <T> T changeTeachingWork(Authentication auth, String key, UUID branch, String domain, String action,
+            UUID target, String payload, Class<T> type, BiFunction<UUID, UUID, T> update,
+            java.util.function.Function<T, UUID> resultId) {
+        String permission = switch (domain) {
+            case "exam" -> "academic.exam.manage";
+            case "homework" -> "academic.homework.manage";
+            default -> throw new IllegalArgumentException("Unsupported teaching domain");
+        };
+        return execute(auth, key, permission, List.of(branch, payload), type, 200, update, resultId, branch,
+            permission, new TeachingScope(domain, action, target, payload));
     }
 
     private <T> T execute(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
             int status, BiFunction<UUID, UUID, T> create, java.util.function.Function<T, UUID> resultId,
             UUID branch, String operation) {
+        return execute(auth, key, permission, input, resultType, status, create, resultId, branch, operation, null);
+    }
+
+    private <T> T execute(Authentication auth, String key, String permission, List<?> input, Class<T> resultType,
+            int status, BiFunction<UUID, UUID, T> create, java.util.function.Function<T, UUID> resultId,
+            UUID branch, String operation, TeachingScope teaching) {
         var actor = actors.resolve(auth);
         UUID tenant = actors.tenantId(auth);
         byte[] fingerprint = hash(input);
@@ -226,16 +247,21 @@ public class OnboardingWrites {
                           AND EXISTS (
                               SELECT 1 FROM iam.membership_role mr JOIN iam.role_permission rp
                                 ON rp.tenant_id = mr.tenant_id AND rp.role_id = mr.role_id
-                              WHERE mr.tenant_id = m.tenant_id AND mr.membership_id = m.id AND rp.permission_code = ?
+                              WHERE mr.tenant_id = m.tenant_id AND mr.membership_id = m.id AND (rp.permission_code = ? OR (? AND rp.permission_code = 'academic.teacher.work'))
                           )
                         """, rows -> rows.next() ? rows.getObject(1, UUID.class) : null,
-                        tenant, actor.issuer(), actor.subject(), permission);
+                        tenant, actor.issuer(), actor.subject(), permission, teaching != null);
                     if (member == null) {
                         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Setup permission required.");
                     }
                     if (branch != null && !Boolean.TRUE.equals(jdbc.queryForObject("""
                         SELECT EXISTS (SELECT 1 FROM iam.branch_grant WHERE tenant_id=? AND membership_id=? AND branch_id=?)
                         """, Boolean.class, tenant, member, branch))) {
+                        throw unavailable();
+                    }
+                    if (teaching != null && !Boolean.TRUE.equals(jdbc.queryForObject(
+                            "SELECT academic.teaching_command(?,?,?,?,?,?::jsonb)", Boolean.class,
+                            member, branch, teaching.domain(), teaching.action(), teaching.target(), teaching.payload()))) {
                         throw unavailable();
                     }
                     int claimed = jdbc.update("""

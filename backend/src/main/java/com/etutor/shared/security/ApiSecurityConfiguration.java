@@ -29,7 +29,7 @@ public class ApiSecurityConfiguration {
         var capacityPatch = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PATCH, CAPACITY_PATH);
         var paths = PathPatternRequestMatcher.withDefaults();
         RequestMatcher[] onboarding = Stream.of(
-            "/v1/academic/homework", "/v1/academic/homework/change",
+            "/v1/academic/teacher-workspace", "/v1/academic/homework", "/v1/academic/homework/change",
             "/v1/academic/calendar", "/v1/academic/calendar/entry",
             "/v1/academic/exams", "/v1/academic/exams/change", "/v1/academic/timetable", "/v1/academic/timetable/change", "/v1/notifications", "/v1/finance/relief", "/v1/finance/relief/decision",
             "/v1/attendance/register", "/v1/attendance/marks",

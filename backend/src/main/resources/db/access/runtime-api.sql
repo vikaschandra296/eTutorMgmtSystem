@@ -74,6 +74,8 @@ BEGIN
         student.save_profile(uuid,uuid,uuid,bigint,text,text,text),
         finance.request_fee_relief(uuid,uuid,uuid,uuid,text,text,numeric,text),
         finance.decide_fee_relief(uuid,uuid,uuid,uuid,text),
+        academic.teacher_workspace(text,text,uuid),
+        academic.teaching_command(uuid,uuid,text,text,uuid,jsonb),
         academic.homework_board(text,text,uuid,date,uuid),
         academic.change_homework(uuid,uuid,jsonb),
         academic.calendar_month(text,text,uuid,date),

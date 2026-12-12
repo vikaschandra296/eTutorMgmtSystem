@@ -234,6 +234,87 @@ final class AdmissionEnrollmentProbe {
             .required("entries").get(0).required("cancelled").asBoolean());
     }
 
+    private static void verifyTeacherWorkspace(JdbcTemplate admin, HttpClient client, String base, String owner, String teacherToken,
+            UUID tenant, UUID branch, UUID group, UUID enrollment) throws Exception {
+        String workspace = "v1/academic/teacher-workspace";
+        String exams = "v1/academic/exams";
+        String attendance = "v1/attendance/register";
+        String homework = "v1/academic/homework/change";
+        var scope = Map.of("branchId",branch);
+        assertStatus(403, client, base, workspace, teacherToken, "teacher-no-role", scope);
+        UUID member = admin.queryForObject("SELECT id FROM iam.membership WHERE tenant_id=? AND subject='cash-checker'",
+            UUID.class, tenant);
+        UUID role = UUID.randomUUID();
+        admin.update("INSERT INTO iam.role VALUES (?,?,'TEACHER_TEST')", tenant, role);
+        admin.update("INSERT INTO iam.membership_role VALUES (?,?,?)", tenant, member, role);
+        admin.update("INSERT INTO iam.role_permission VALUES (?,?,'academic.teacher.work')", tenant, role);
+        assertStatus(404, client, base, workspace, teacherToken, "teacher-unlinked", scope);
+        UUID profile = UUID.randomUUID();
+        UUID assignment = UUID.randomUUID();
+        admin.update("""
+            INSERT INTO academic.teacher_profile(tenant_id,branch_id,id,staff_code,display_name,email)
+            VALUES (?,?,?,'FIXTURE-T','Test teacher','')
+            """, tenant, branch, profile);
+        admin.update("INSERT INTO academic.teacher_account(tenant_id,branch_id,teacher_id,member_id) VALUES (?,?,?,?)",
+            tenant, branch, profile, member);
+        admin.update("""
+            INSERT INTO academic.teaching_assignment(tenant_id,branch_id,id,teacher_id,group_id,subject_name)
+            VALUES (?,?,?,?,?,'Math')
+            """, tenant, branch, assignment, profile, group);
+        admin.update("""
+            INSERT INTO academic.weekly_period(tenant_id,branch_id,assignment_id,weekday,starts_at,ends_at,room)
+            VALUES (?,?,?,1,TIME '12:00',TIME '13:00','Room T')
+            """, tenant, branch, assignment);
+        var teacherView = assertStatus(200, client, base, workspace, teacherToken, "teacher-view", scope);
+        assertEquals(1, teacherView.required("periods").size());
+        var day = Map.of("branchId",branch,"groupId",group,"date","2029-02-05");
+        assertStatus(200, client, base, attendance, teacherToken, "teacher-attendance", day);
+        var attendanceMarks = new java.util.HashMap<String,Object>(day);
+        attendanceMarks.put("marks",List.of(Map.of("enrollmentId",enrollment,"mark","PRESENT","revision",0)));
+        assertStatus(200, client, base, "v1/attendance/marks", teacherToken, "teacher-attendance-write", attendanceMarks);
+        UUID otherGroup = admin.queryForObject("SELECT id FROM academic.learning_group WHERE tenant_id=? AND code='PLAN-B'",
+            UUID.class, tenant);
+        assertStatus(404, client, base, attendance, teacherToken, "teacher-wrong-class",
+            Map.of("branchId",branch,"groupId",otherGroup,"date","2029-02-05"));
+        var work = new java.util.HashMap<String,Object>(Map.of("action","CREATE","branchId",branch,"groupId",group,
+            "subject","Math","title","Teacher homework","instructions","Read page 1.","due","2029-02-05"));
+        assertStatus(200, client, base, homework, teacherToken, "teacher-homework", work);
+        work.put("subject","History");
+        assertStatus(404, client, base, homework, teacherToken, "teacher-wrong-subject", work);
+        work.put("subject","Math");
+        var exam = Map.ofEntries(Map.entry("branchId",branch),Map.entry("action","SCHEDULE"),Map.entry("groupId",group),
+            Map.entry("title","Teacher marks test"),Map.entry("subject","Math"),Map.entry("date","2029-02-06"),
+            Map.entry("start","10:00"),Map.entry("end","11:00"),Map.entry("room","Room T"),
+            Map.entry("max","50"),Map.entry("pass","20"));
+        assertStatus(404, client, base, exams+"/change", teacherToken, "teacher-no-schedule", exam);
+        var draft = assertStatus(200, client, base, exams+"/change", owner, "teacher-test-exam", exam);
+        var cmd = new java.util.HashMap<String,Object>(Map.of("branchId",branch,"action","ROSTER",
+            "id",draft.required("id").asText(),"revision",1));
+        assertStatus(200, client, base, exams+"/change", owner, "teacher-exam-roster", cmd);
+        cmd.put("action","MARK");
+        cmd.put("revision",2);
+        cmd.put("marks",List.of(Map.of("id",enrollment,"score","33","absent",false)));
+        assertStatus(200, client, base, exams+"/change", teacherToken, "teacher-marks", cmd);
+        cmd.remove("marks");
+        cmd.put("revision",3);
+        cmd.put("action","PUBLISH");
+        assertStatus(404, client, base, exams+"/change", teacherToken, "teacher-no-publish", cmd);
+        UUID unrelatedExam = UUID.randomUUID();
+        admin.update("""
+            INSERT INTO academic.exam(tenant_id,branch_id,id,group_id,subject,title,exam_day,starts_at,ends_at,room,maximum,pass_mark)
+            VALUES (?,?,?,?,'History','Unrelated subject',DATE '2029-02-07',TIME '10:00',TIME '11:00','Room T',50,20)
+            """, tenant, branch, unrelatedExam, group);
+        assertStatus(404, client, base, exams+"/change", teacherToken, "teacher-unrelated-exam",
+            Map.of("branchId",branch,"action","MARK","revision",1,"id",unrelatedExam,
+                "marks",List.of(Map.of("id",enrollment,"score","25","absent",false))));
+        var examList = assertStatus(200, client, base, exams, teacherToken, "teacher-exams", scope);
+        assertEquals(2, examList.required("exams").size());
+        assertTrue(examList.required("subjects").isEmpty());
+        admin.update("DELETE FROM academic.teacher_account WHERE tenant_id=? AND branch_id=? AND teacher_id=?", tenant, branch, profile);
+        assertStatus(404, client, base, homework, teacherToken, "teacher-homework", work);
+        assertStatus(404, client, base, attendance, teacherToken, "teacher-revoked", day);
+    }
+
     private static void verifyHomework(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
             UUID tenant, UUID branch, UUID group, UUID enrollment) throws Exception {
         String board = "v1/academic/homework";
@@ -536,6 +617,7 @@ final class AdmissionEnrollmentProbe {
               AND payload->>'feeAccountId'=?
             """, Integer.class, tenant, application, feeAccount.toString()));
         verifyOfflineCollection(admin, client, base, firstAdmin, otherTenant, tenant, branch, wrongBranch, feeAccount, checker);
+        verifyTeacherWorkspace(admin, client, base, firstAdmin, checker, tenant, branch, group, enrollment);
     }
 
     private static void verifyOfflineCollection(JdbcTemplate admin, HttpClient client, String base, String firstAdmin,

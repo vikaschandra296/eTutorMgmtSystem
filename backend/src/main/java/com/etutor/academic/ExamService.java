@@ -1,8 +1,6 @@
 package com.etutor.academic;
 
 import com.etutor.onboarding.OnboardingWrites;
-import java.util.List;
-
 import com.etutor.shared.persistence.TenantTransactionRunner;
 import com.etutor.shared.security.AuthenticatedActorResolver;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -38,10 +36,10 @@ public class ExamService {
 
     public Change change(Authentication auth, String key, UUID branch, JsonNode body) {
         String payload = body.toString();
-        return writes.executeForBranch(auth, key, "academic.exam.manage", List.of(branch, payload),
-            Change.class, 200, (tenant, member) -> new Change(jdbc.queryForObject(
+        return writes.changeTeachingWork(auth, key, branch, "exam", body.required("action").asText(),
+            body.has("id") ? UUID.fromString(body.required("id").asText()) : null, payload, Change.class, (tenant, member) -> new Change(jdbc.queryForObject(
                 "SELECT academic.change_exam(?,?,?::jsonb)", UUID.class, member, branch, payload)),
-            Change::id, branch);
+            Change::id);
     }
 
     public JsonNode plan(Authentication auth, UUID branch) {
