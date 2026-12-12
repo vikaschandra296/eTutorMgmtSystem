@@ -29,7 +29,7 @@ jobs:
           docker volume create pitr-archive
           docker volume create pitr-backup
           docker run -d --name pitr-source -e POSTGRES_PASSWORD=ci_only_password -v pitr-archive:/archive -v pitr-backup:/backup postgres:$PG_MAJOR -c wal_level=replica -c archive_mode=on -c 'archive_command=test ! -f /archive/%f && cp %p /archive/%f'
-          for i in {1..61}; do
+          for i in {1..62}; do
             if docker exec pitr-source pg_isready -h 127.0.0.1 -U postgres; then break; fi
             sleep 1
           done
@@ -39,7 +39,7 @@ jobs:
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE TABLE recovery_marker(id integer PRIMARY KEY);'
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 61
+          test "${#files[@]}" -eq 62
           for file in "${files[@]}"; do
             if [[ "$file" == */V032__* ]]; then
               docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
@@ -74,5 +74,5 @@ jobs:
           docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
           docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_BUSINESS_ASSERTIONS.sql
           echo "PASS: exact committed financial WAL boundary recovered and later payment excluded"
-          echo "PASS: 61 migrations and two-tenant financial and isolation assertions after PITR"
+          echo "PASS: 62 migrations and two-tenant financial and isolation assertions after PITR"
           echo "PASS: physical recovery to named restore point; elapsed_seconds=$((SECONDS-start))"

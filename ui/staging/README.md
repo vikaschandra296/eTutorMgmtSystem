@@ -60,3 +60,17 @@ Apply V061 and reapply runtime-api.sql. Restart the API and UI. Open Notificatio
 The inbox shows the current application status and recorded absences for staff with enrollment permission. Allocation reviewers see confirmed cash receipts and positive fee balances after applied cash and approved reductions. Cash recorders see confirmations of their own payments. Upcoming fees become due soon at seven days, then due today, then overdue. A changed fee balance or phase creates a fresh unread item. Corrected absences and fully covered demands drop out. This is a current view rather than an audit history.
 
 POST /v1/notifications takes branchId, category (ALL, UNREAD, SNOOZED, FEES, PAYMENT, ADMISSION or ABSENCE), offset (multiple of 25) and action (LIST, READ, UNREAD or SNOOZE). For actions on one notification pass its key. The response includes unread, total and items.
+
+## Teachers and timetable
+
+Apply V062 and reapply runtime-api.sql. Restart the API and UI. Grant academic.timetable.manage to the designated administrator role with a branch grant. No user gets the permission automatically. Sign in as staging-owner and open Teachers and timetable. Load a branch, add a teacher, assign a subject to a class and schedule a weekly period. Filter by teacher or class. Remove or move periods before removing assignments or deactivating a teacher.
+
+Staff codes identify branch-local teacher profiles. Profiles do not provision login accounts. Times are school-local. Periods repeat for the class academic year, Monday (1) through Sunday (7). Overlapping academic years share conflict checks within a branch. Back-to-back periods are allowed. Holidays and one-off substitutions are outside the weekly plan.
+
+POST /v1/academic/timetable takes branchId. POST /v1/academic/timetable/change takes branchId, action and the relevant fields below. Supply an Idempotency-Key and reuse the same payload and key for retries.
+
+- CREATE_TEACHER takes code, name and email (empty string allowed).
+- EDIT_TEACHER takes id, revision, name, email and boolean active.
+- ASSIGN takes teacherId, groupId and subject. UNASSIGN takes id.
+- SCHEDULE takes assignmentId, integer day, start and end in HH:mm, and room. RESCHEDULE also takes id and revision.
+- REMOVE_PERIOD takes id and revision.

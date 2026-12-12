@@ -304,12 +304,151 @@ function students() {
   section.append(results, detail);
 }
 
+function teachingPlan() {
+  const section = card('Teachers and timetable');
+  const view = element('div');
+  const path = '/v1/academic/timetable';
+  const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  let generation = 0;
+  const lookup = form(section, [branch], 'Load branch', data => load(data.branchId));
+  section.append(view);
+  lookup.addEventListener('input', () => { generation++; view.replaceChildren(); });
+
+  async function load(branchId, message = '') {
+    const current = ++generation;
+    view.replaceChildren(element('p', message || 'Loading timetable…'));
+    const plan = await request(path, { branchId }, crypto.randomUUID());
+    if (current !== generation) return;
+    view.replaceChildren(element('p', message, { role: 'status' }));
+    const teachers = new Map(plan.teachers.map(t => [t.id, t]));
+    const groups = new Map(plan.groups.map(g => [g.id, g]));
+    const assignments = new Map(plan.assignments.map(a => [a.id, a]));
+    const active = plan.teachers.filter(t => t.active);
+    const available = plan.assignments.filter(a => teachers.get(a.teacherId).active);
+    const teacherName = t => t.name + ' (' + t.code + ')';
+    const groupName = g => g.code + ' · ' + g.year;
+    const assignmentName = a => a.subject + ' · ' + groupName(groups.get(a.groupId)) + ' · ' + teacherName(teachers.get(a.teacherId));
+    const options = (rows, label) => ({ choices: rows.map(row => [row.id, label(row)]) });
+    const controls = element('div');
+    const editor = element('div');
+    const schedule = element('div');
+    view.append(controls, editor, schedule);
+    let saving = false;
+    async function save(action, fields, key) {
+      if (saving || current !== generation) return;
+      saving = true;
+      try {
+        await request(path + '/change', { branchId, action, ...fields }, key);
+      } catch (error) {
+        saving = false;
+        if (error.status === 403) throw new Error('Timetable management permission is required.');
+        if (error.status !== 409) throw error;
+        const messages = {
+          CREATE_TEACHER: 'This staff code is already in use.',
+          ASSIGN: 'This teacher already has that subject and class.',
+          EDIT_TEACHER: 'Reload the profile and remove scheduled periods before deactivating a teacher.',
+          UNASSIGN: 'Remove scheduled periods before removing this assignment.',
+          REMOVE_PERIOD: 'The period changed. Reload the branch to review it.'
+        };
+        throw new Error(messages[action] || 'Check for an overlapping teacher, class or room. Reload if another user edited the timetable.');
+      }
+      if (current === generation) await load(branchId, 'Saved. Refresh the branch if the timetable does not reload.');
+    }
+    function editTeacher(t) {
+      editor.replaceChildren(element('h3', t ? 'Edit ' + teacherName(t) : 'Add teacher'));
+      const fields = [['name','Teacher name',{ maxlength:120 }], ['email','Email (optional)',{ type:'email', maxlength:254, value:t?.email || '' }]];
+      if (t) fields.push(['active','Status',{ choices:[['true','Active'],['false','Inactive']] }]);
+      else fields.unshift(['code','Staff code',{ maxlength:32, pattern:'[A-Za-z0-9][A-Za-z0-9._\\-]*' }]);
+      const node = form(editor, fields, 'Save teacher', (data, key) => t
+        ? save('EDIT_TEACHER', { ...data, active:data.active === 'true', id:t.id, revision:t.revision }, key)
+        : save('CREATE_TEACHER', data, key));
+      if (t) {
+        node.elements.namedItem('name').value = t.name;
+        node.elements.active.value = String(t.active);
+      }
+    }
+    function assign() {
+      editor.replaceChildren(element('h3', 'Assign a subject'));
+      if (!active.length || !plan.groups.length) {
+        editor.append(element('p', 'Add an active teacher and a learning group first.'));
+        return;
+      }
+      form(editor, [['teacherId','Teacher',options(active,teacherName)], ['groupId','Class and year',options(plan.groups,groupName)],
+        ['subject','Subject',{ maxlength:100 }]], 'Save assignment', (data, key) => save('ASSIGN', data, key));
+    }
+    function period(p) {
+      editor.replaceChildren(element('h3', p ? 'Move or edit period' : 'Schedule a weekly period'));
+      if (!available.length) {
+        editor.append(element('p', 'Assign a subject to an active teacher first.'));
+        return;
+      }
+      const node = form(editor, [['assignmentId','Subject, class and teacher',options(available,assignmentName)],
+        ['day','Weekday',{ choices:days.map((day,i) => [String(i+1),day]) }],
+        ['start','Start time',{ type:'time' }], ['end','End time',{ type:'time' }], ['room','Room',{ maxlength:64 }]],
+        'Save period', (data, key) => {
+          if (data.start >= data.end) throw new Error('End time must be after start time.');
+          return save(p ? 'RESCHEDULE' : 'SCHEDULE', { ...data, day:Number(data.day),
+            ...(p && { id:p.id, revision:p.revision }) }, key);
+        });
+      if (p) for (const field of ['assignmentId','day','start','end','room']) node.elements.namedItem(field).value = p[field];
+    }
+    controls.append(button('Add teacher', () => editTeacher()), button('Assign subject', assign),
+      button('Schedule period', () => period()));
+    function remove(label, action, data, description) {
+      const key = crypto.randomUUID();
+      return button(label, () => {
+        if (confirm('Remove ' + description + '?')) return save(action, data, key);
+      });
+    }
+    schedule.append(element('h3', 'Weekly timetable'));
+    const filter = element('select', '', { 'aria-label':'Filter by teacher or class' });
+    filter.append(element('option','All teachers and classes',{ value:'' }));
+    for (const t of active) filter.append(element('option',teacherName(t),{ value:t.id }));
+    for (const g of plan.groups) filter.append(element('option',groupName(g),{ value:g.id }));
+    const week = element('div');
+    schedule.append(filter,week);
+    function display() {
+      week.replaceChildren();
+      let day = 0;
+      for (const p of plan.periods) {
+        const a = assignments.get(p.assignmentId);
+        if (filter.value && ![a.teacherId,a.groupId].includes(filter.value)) continue;
+        if (day !== p.day) week.append(element('h3', days[p.day-1]));
+        day = p.day;
+        const row = element('div','',{ class:'queue-item' });
+        const label = days[p.day-1] + ' ' + p.start + ' · ' + assignmentName(a);
+        row.append(element('strong', p.start + ' – ' + p.end + ' · ' + p.room), element('p', assignmentName(a)),
+          button('Edit period', () => { period(p); editor.scrollIntoView({ block:'nearest' }); }),
+          remove('Remove period','REMOVE_PERIOD',{ id:p.id,revision:p.revision },label));
+        week.append(row);
+      }
+      if (!day) week.append(element('p','No weekly periods scheduled for this selection.'));
+    }
+    filter.addEventListener('change',display);
+    display();
+    schedule.append(element('h3', 'Teachers · ' + teachers.size));
+    for (const t of plan.teachers) {
+      const row = element('div','',{ class:'queue-item' });
+      row.append(element('strong',teacherName(t) + (t.active ? '' : ' · Inactive')),element('p',t.email),
+        button('Edit teacher', () => { editTeacher(t); editor.scrollIntoView({ block:'nearest' }); }));
+      schedule.append(row);
+    }
+    schedule.append(element('h3','Subject assignments · ' + assignments.size));
+    for (const a of plan.assignments) {
+      const row = element('div','',{ class:'queue-item' });
+      row.append(element('p',assignmentName(a)),remove('Remove assignment','UNASSIGN',{ id:a.id },assignmentName(a)));
+      schedule.append(row);
+    }
+  }
+}
+
 function owner() {
   const application = card('New application');
   const enrollment = card('Application progress');
   enrollment.append(element('p', 'Create an application to start.'));
   students();
   attendance();
+  teachingPlan();
   const saved = sessionStorage.getItem('etutor-admission-progress');
   if (saved) {
     const { branchId, application, index } = JSON.parse(saved);
@@ -639,7 +778,7 @@ function dashboard(user) {
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
   const descriptions = {
-    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.'],
+    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.'],
     'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.', 'Request a concession, discount or scholarship.'],
     'staging-approver': ['Review fee reductions, balances, payments and receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };

@@ -56,3 +56,5 @@ form>button,form>.result{grid-column:1/-1;justify-self:start}
 .card button+button,.attendance-row:last-child{margin:0 8px 12px 0}
 
 form label>select{display:block;width:100%;margin-top:6px;border:1px solid #a7b6c6;border-radius:8px;padding:12px;background:white;color:inherit;font:400 16px system-ui}
+
+select[aria-label]{max-width:100%;padding:12px;background:white;color:inherit;border:1px solid #a7b6c6;border-radius:8px;font:inherit}

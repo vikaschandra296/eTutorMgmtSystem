@@ -30,6 +30,7 @@ final class AdmissionEnrollmentProbe {
 
     static void verify(JdbcTemplate admin, DriverManagerDataSource source, HttpClient client, String base,
             String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group, UUID first, String checker) throws Exception {
+        verifyTimetable(admin, client, base, firstAdmin, otherTenant, tenant, branch, group);
         var approved = Map.of("branchId", branch, "expectedVersion", 3);
         String firstHold = path(first, "seat-reservation");
         assertStatus(403, client, base, firstHold, firstAdmin, "no-permission", approved);
@@ -126,6 +127,67 @@ final class AdmissionEnrollmentProbe {
               AND payload->>'enrollmentId'=?
             """, Integer.class, tenant, winner, enrollmentId.toString()));
         verifyFeeInitialization(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, winner, enrollmentId, checker);
+    }
+
+    private static void verifyTimetable(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
+            UUID tenant, UUID branch, UUID group) throws Exception {
+        String path = "v1/academic/timetable";
+        String change = path + "/change";
+        var scope = Map.of("branchId", branch);
+        assertStatus(401, client, base, path, null, "anonymous", scope);
+        assertStatus(403, client, base, path, owner, "no-plan", scope);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'academic.timetable.manage' FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(404, client, base, path, other, "foreign", scope);
+        UUID second = UUID.randomUUID();
+        admin.update("""
+            INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity)
+            SELECT tenant_id,?,branch_id,year_id,program_id,'PLAN-B',capacity FROM academic.learning_group
+            WHERE tenant_id=? AND id=?
+            """, second, tenant, group);
+        var teacher = Map.of("branchId", branch, "action", "CREATE_TEACHER", "code", "T01", "name", "Alex", "email", "");
+        var first = assertStatus(200, client, base, change, owner, "teacher-one", teacher);
+        assertEquals(first, assertStatus(200, client, base, change, owner, "teacher-one", teacher));
+        assertStatus(409, client, base, change, owner, "teacher-duplicate", teacher);
+        String alex = first.required("id").asText();
+        String sam = assertStatus(200, client, base, change, owner, "teacher-two",
+            Map.of("branchId", branch, "action", "CREATE_TEACHER", "code", "T02", "name", "Sam", "email", "")).required("id").asText();
+        var ids = new java.util.ArrayList<String>();
+        for (var person : List.of(alex, sam)) {
+            for (var classroom : List.of(group, second)) {
+                ids.add(assertStatus(200, client, base, change, owner, "assignment-" + ids.size(),
+                    Map.of("branchId", branch, "action", "ASSIGN", "teacherId", person, "groupId", classroom,
+                        "subject", "Math")).required("id").asText());
+            }
+        }
+        var slot = new java.util.HashMap<String,Object>(Map.of("branchId", branch, "action", "SCHEDULE",
+            "assignmentId", ids.get(0), "day", 1, "start", "09:00", "end", "10:00", "room", "Lab 1"));
+        var scheduled = assertStatus(200, client, base, change, owner, "slot-one", slot);
+        slot.put("start", "09:30");
+        slot.put("room", "Lab 2");
+        slot.put("assignmentId", ids.get(1));
+        assertStatus(409, client, base, change, owner, "teacher-conflict", slot);
+        slot.put("assignmentId", ids.get(2));
+        assertStatus(409, client, base, change, owner, "class-conflict", slot);
+        slot.put("room", "lab  1");
+        slot.put("assignmentId", ids.get(3));
+        assertStatus(409, client, base, change, owner, "room-conflict", slot);
+        slot.put("start", "10:00");
+        assertStatus(400, client, base, change, owner, "empty-slot", slot);
+        slot.put("end", "11:00");
+        assertStatus(200, client, base, change, owner, "adjacent", slot);
+        var plan = assertStatus(200, client, base, path, owner, "schedule", scope);
+        assertEquals(2, plan.required("periods").size());
+        assertEquals(4, plan.required("assignments").size());
+        var retire = Map.of("branchId", branch, "action", "EDIT_TEACHER", "id", alex,
+            "name", "Alex", "email", "", "active", false, "revision", 1);
+        assertStatus(409, client, base, change, owner, "still-teaching", retire);
+        assertStatus(200, client, base, change, owner, "remove-period", Map.of("action", "REMOVE_PERIOD",
+            "branchId", branch, "id", scheduled.required("id").asText(), "revision", 1));
+        assertStatus(200, client, base, change, owner, "retire", retire);
+        assertStatus(409, client, base, change, owner, "stale-teacher", retire);
     }
 
     private static void verifyRelief(JdbcTemplate admin, HttpClient client, String base, String maker, String approver,

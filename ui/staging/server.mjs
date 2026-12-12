@@ -20,7 +20,7 @@ const admissions = '/v1/admissions/applications';
 const cash = '/v1/finance/offline-collections';
 const queue = cash + '/allocation-requests';
 const routes = {
-  'staging-owner': new RegExp('^/v1/attendance/(?:register|marks)$|^/v1/students/(?:search|profile|profile/update)$|^' + admissions +
+  'staging-owner': new RegExp('^/v1/academic/timetable(?:/change)?$|^/v1/attendance/(?:register|marks)$|^/v1/students/(?:search|profile|profile/update)$|^' + admissions +
     '(?:/' + id + '/(?:submission|review|approval|seat-reservation|enrollment|fee-initialization))?$'),
   'staging-cashier': new RegExp('^/v1/finance/relief$|^' + cash + '(?:/' + id + '/allocation-requests)?$'),
   'staging-approver': new RegExp('^/v1/finance/relief/decision$|^(?:' + cash + '/' + id + '/approval|' + queue + '/' + id + '/approval)$')
