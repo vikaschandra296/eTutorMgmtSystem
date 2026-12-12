@@ -33,13 +33,17 @@ function card(heading) {
 }
 
 async function busy(button, action) {
+  const original = button.textContent;
+  button.textContent = 'Working…';
   button.disabled = true;
   notice.textContent = '';
   try {
     await action();
   } catch (error) {
     notice.textContent = error.message;
+    notice.scrollIntoView({ block: 'nearest' });
   } finally {
+    button.textContent = original;
     button.disabled = false;
   }
 }
@@ -69,7 +73,7 @@ function show(output, result) {
   for (const [key, label] of Object.entries(labels)) {
     if (result[key] == null) continue;
     const row = element('p');
-    row.append(element('strong', label), document.createTextNode(String(result[key])));
+    row.append(element('strong', label), document.createTextNode(key === 'status' ? String(result[key]).replaceAll('_', ' ').toLowerCase() : String(result[key])));
     output.append(row);
   }
 }
@@ -78,7 +82,17 @@ function form(parent, fields, actionLabel, submit) {
   const node = element('form');
   for (const [name, label, options] of fields) {
     const field = element('label', label);
-    field.append(element('input', '', { name, required: '', ...options }));
+    const input = element('input', '', { name, required: '', ...options });
+    const hint = element('small');
+    input.addEventListener('invalid', () => {
+      hint.textContent = input.validity.patternMismatch && options.pattern === uuid
+        ? 'Paste the complete ID, including all four hyphens.' : input.validationMessage;
+    });
+    input.addEventListener('input', () => {
+      hint.textContent = '';
+      input.setCustomValidity(input.value && !input.value.trim() ? 'Enter a value.' : '');
+    });
+    field.append(input, hint);
     node.append(field);
   }
   const control = element('button', actionLabel);
@@ -88,6 +102,7 @@ function form(parent, fields, actionLabel, submit) {
   node.append(control, output);
   node.addEventListener('submit', event => {
     event.preventDefault();
+    if (control.disabled) return;
     void busy(control, async () => {
       const data = Object.fromEntries([...new FormData(node)].map(([name, value]) => [name, value.trim()]));
       const body = JSON.stringify(data);
@@ -113,8 +128,9 @@ function owner() {
     ['applicationNo', 'Application number', { maxlength: 64 }],
     ['applicantName', 'Applicant name', { maxlength: 200 }]], 'Save draft', async (data, key, output) => {
     const created = await request(admissions, data, key);
-    show(output, created);
+    application.querySelector('form').reset();
     admissionProgress(enrollment, data.branchId, created);
+    selectTask(1);
   });
 }
 
@@ -132,6 +148,8 @@ function admissionProgress(section, branchId, created, startIndex = 0) {
     ['fee-initialization', 'Initialize fees', [['feeStructureId', 'Fee structure ID', { pattern: uuid }]]]
   ];
   section.replaceChildren(element('h2', 'Application progress'));
+  const progress = element('ol', '', { class: 'steps', 'aria-label': 'Admission progress' });
+  section.append(progress);
   const current = element('div', '', { class: 'result', role: 'status' });
   let latest = created;
   show(current, latest);
@@ -141,7 +159,17 @@ function admissionProgress(section, branchId, created, startIndex = 0) {
     sessionStorage.setItem('etutor-admission-progress', JSON.stringify({ branchId, application: latest, index }));
     actions.replaceChildren();
     const step = steps[index];
-    if (!step) return;
+    progress.replaceChildren(...['Draft', 'Submit', 'Review', 'Approve', 'Reserve seat', 'Enroll', 'Set up fees'].map((name, i) => {
+      const item = element('li', name);
+      if (i <= index) item.className = 'done';
+      if (i === index + 1) item.setAttribute('aria-current', 'step');
+      return item;
+    }));
+    if (!step) {
+      actions.append(element('h3', 'Enrollment and fee setup complete'), button('New application', () => selectTask(0)));
+      return;
+    }
+    actions.append(element('h3', 'Step ' + (index + 2) + ' of 7 · ' + step[1]));
     const [suffix, label, fields] = step;
     form(actions, fields, label, async (data, key) => {
       const result = await request(path + '/' + suffix, { branchId, expectedVersion: version, ...data }, key);
@@ -156,7 +184,7 @@ function admissionProgress(section, branchId, created, startIndex = 0) {
 
 function cashier() {
   form(card('Record cash collection'), [branch, ['feeAccountId', 'Fee account ID', { pattern: uuid }],
-    ['cashReference', 'Cash reference', { maxlength: 64, pattern: '[A-Za-z0-9][A-Za-z0-9._/\\-]{0,63}' }],
+    ['cashReference', 'Cash reference', { maxlength: 64, pattern: '[A-Za-z0-9][A-Za-z0-9._\\/\\-]{0,63}' }],
     amount], 'Record collection', async (data, key, output) => show(output, await request(cash, data, key)));
   form(card('Request allocation'), [branch, payment, ['demandId', 'Fee demand ID', { pattern: uuid }],
     amount, date], 'Request allocation', async ({ paymentId, ...data }, key, output) =>
@@ -198,17 +226,56 @@ function approver() {
   });
 }
 
+let selectTask;
+function dashboard(user) {
+  const tasks = [...workspace.children];
+  const nav = element('nav', '', { 'aria-label': 'Tasks' });
+  const home = element('div', '', { class: 'home' });
+  const descriptions = {
+    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.'],
+    'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.'],
+    'staging-approver': ['Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
+  };
+  const names = ['Dashboard', ...tasks.map(task => task.querySelector('h2').textContent)];
+  selectTask = index => {
+    home.hidden = index !== -1;
+    tasks.forEach((task, i) => { task.hidden = i !== index; });
+    [...nav.children].forEach((link, i) => {
+      if (i === index + 1) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    title.textContent = names[index + 1];
+    notice.textContent = '';
+    title.focus();
+  };
+  names.forEach((name, i) => nav.append(button(name, () => selectTask(i - 1))));
+  tasks.forEach((task, i) => {
+    const description = descriptions[user.name][i];
+    const link = element('button', '', { type: 'button' });
+    link.append(element('span', '0' + (i + 1) + '     →'), element('strong', names[i+1]), element('span', description));
+    link.onclick = () => selectTask(i);
+    home.append(link);
+    task.insertBefore(element('p', description), task.firstChild.nextSibling);
+  });
+  workspace.prepend(home);
+  workspace.before(nav);
+  selectTask(user.name === 'staging-owner' && sessionStorage.getItem('etutor-admission-progress') ? 1 : -1);
+}
+
+title.tabIndex = -1;
 function render(user) {
+  document.querySelector('nav')?.remove();
   account.replaceChildren();
   workspace.replaceChildren();
   if (user) {
-    title.textContent = user.role;
-    account.append(element('span', user.name), button('Sign out', async () => {
+
+    account.append(element('span', user.role || user.name), button('Sign out', async () => {
       await request('/sign-out', {});
       sessionStorage.removeItem('etutor-admission-progress');
       render(null);
     }));
     ({ 'staging-owner': owner, 'staging-cashier': cashier, 'staging-approver': approver })[user.name]();
+    dashboard(user);
     return;
   }
   title.textContent = 'School operations';
@@ -231,3 +298,4 @@ try {
 } catch (error) {
   notice.textContent = error.message;
 }
+
