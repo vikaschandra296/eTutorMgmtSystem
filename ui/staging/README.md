@@ -52,3 +52,11 @@ Apply V060, reapply runtime-api.sql and restart the API and UI. Assign finance.r
 3. Check the statement. Only approved reductions lower the fee due. Original charges, cash totals and receipts stay unchanged. Percentages round to four decimal places. Only one pending request per category and demand is allowed. Decisions are final in this version. Scholarships are fee reductions without a disbursement or external sponsor payment.
 
 POST /v1/finance/relief accepts branchId, feeAccountId, demandId, category (CONCESSION, DISCOUNT, SCHOLARSHIP), basis (FIXED, PERCENT), decimal string value and reason. POST /v1/finance/relief/decision accepts branchId, feeAccountId, requestId and decision (APPROVED, REJECTED). Reuse the same Idempotency-Key for an identical retry. The fee statement includes adjustments and reliefTotal.
+
+## Staff notifications and reminders
+
+Apply V061 and reapply runtime-api.sql. Restart the API and UI. Open Notifications, enter a branch ID and refresh. While the signed-in tab is visible the selected branch refreshes every minute. Read state and snoozes belong to the individual staff member. Remind tomorrow returns the item as unread at midnight in Asia/Kolkata. No external messages are sent.
+
+The inbox shows the current application status and recorded absences for staff with enrollment permission. Allocation reviewers see confirmed cash receipts and positive fee balances after applied cash and approved reductions. Cash recorders see confirmations of their own payments. Upcoming fees become due soon at seven days, then due today, then overdue. A changed fee balance or phase creates a fresh unread item. Corrected absences and fully covered demands drop out. This is a current view rather than an audit history.
+
+POST /v1/notifications takes branchId, category (ALL, UNREAD, SNOOZED, FEES, PAYMENT, ADMISSION or ABSENCE), offset (multiple of 25) and action (LIST, READ, UNREAD or SNOOZE). For actions on one notification pass its key. The response includes unread, total and items.

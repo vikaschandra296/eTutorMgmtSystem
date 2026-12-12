@@ -169,6 +169,12 @@ final class AdmissionEnrollmentProbe {
         decision.put("decision", "APPROVED");
         assertStatus(200, client, base, decide, approver, "approve-concession", decision);
         var after = readQueue(200, client, statement, approver);
+        var feeItems = inbox(client, base, approver, branch, "FEES").required("items");
+        var outstanding = java.math.BigDecimal.ZERO;
+        for (var fee : feeItems) outstanding = outstanding.add(new java.math.BigDecimal(fee.required("outstanding").asText()));
+        assertEquals(after.required("outstanding").asText(), outstanding.toPlainString());
+        assertTrue(inbox(client, base, approver, branch, "PAYMENT").required("items").get(0).hasNonNull("receiptNumber"));
+        assertEquals(0, inbox(client, base, approver, branch, "ADMISSION").required("total").asInt());
         var total = new java.math.BigDecimal(expected).add(new java.math.BigDecimal("5.0000"));
         assertEquals(total.toPlainString(), after.required("reliefTotal").asText());
         assertEquals(before.required("allocated"), after.required("allocated"));
@@ -190,6 +196,11 @@ final class AdmissionEnrollmentProbe {
             """).formatted(tenant, account, demand));
         assertEquals(new java.math.BigDecimal(before.required("outstanding").asText()).subtract(total).toPlainString(),
             after.required("outstanding").asText());
+    }
+
+    private static JsonNode inbox(HttpClient client, String base, String user, UUID branch, String category) throws Exception {
+        return assertStatus(200, client, base, "v1/notifications", user, "list-notices",
+            Map.of("branchId", branch, "category", category, "action", "LIST", "offset", 0));
     }
 
     private static void verifyAttendance(HttpClient client, String base, String owner, String other,
@@ -215,11 +226,31 @@ final class AdmissionEnrollmentProbe {
         assertEquals(1, saved.required("saved").asInt());
         assertEquals(saved, assertStatus(200, client, base, marks, owner, "mark-class", batch));
         assertStatus(409, client, base, marks, owner, "stale-mark", batch);
+        String notices = "v1/notifications";
+        var filter = new java.util.HashMap<String,Object>(Map.of("branchId", branch, "category", "ABSENCE", "action", "LIST", "offset", 0));
+        assertStatus(401, client, base, notices, null, "anonymous", filter);
+        assertStatus(404, client, base, notices, other, "foreign", filter);
+        var absentNotice = inbox(client, base, owner, branch, "ABSENCE").required("items").get(0);
+        assertEquals("2029-01-06", absentNotice.required("absentOn").asText());
+        filter.put("key", absentNotice.required("key").asText());
+        filter.put("action", "READ");
+        assertStatus(200, client, base, notices, owner, "read", filter);
+        assertTrue(inbox(client, base, owner, branch, "ABSENCE").required("items").get(0).required("seen").asBoolean());
+        filter.put("action", "SNOOZE");
+        assertStatus(200, client, base, notices, owner, "snooze", filter);
+        assertEquals(0, inbox(client, base, owner, branch, "ABSENCE").required("total").asInt());
+        assertEquals(1, inbox(client, base, owner, branch, "SNOOZED").required("total").asInt());
+        filter.put("action", "UNREAD");
+        assertStatus(200, client, base, notices, owner, "restore", filter);
+        assertFalse(inbox(client, base, owner, branch, "ABSENCE").required("items").get(0).required("seen").asBoolean());
+        assertTrue(inbox(client, base, owner, branch, "ADMISSION").required("total").asInt()>0);
         var report = assertStatus(200, client, base, register, owner, "absence", day).get(0);
         assertEquals("2029-01-06", report.required("absenceDates").get(0).asText());
         batch.put("marks", List.of(Map.of("enrollmentId", enrollment, "mark", "LATE", "revision", 1)));
         assertStatus(200, client, base, marks, owner, "correct-mark", batch);
         var corrected = assertStatus(200, client, base, register, owner, "corrected", day).get(0);
+        assertEquals(0, inbox(client, base, owner, branch, "ABSENCE").required("total").asInt());
+        assertStatus(404, client, base, notices, owner, "stale", filter);
         assertEquals(1, corrected.required("late").asInt());
         assertTrue(corrected.required("absenceDates").isEmpty());
         assertEquals(0, assertStatus(200, client, base, register, owner, "next-month",

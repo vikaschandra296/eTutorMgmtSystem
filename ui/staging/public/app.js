@@ -68,6 +68,7 @@ const labels = {
   demandCount: 'Fee demands created', expiresAt: 'Seat hold expires', paymentId: 'Payment ID',
   amount: 'Amount', currency: 'Currency', receiptNumber: 'Receipt number', receiptId: 'Receipt ID',
   journalId: 'Journal ID', requestId: 'Request ID', demandId: 'Fee demand ID',
+  absentOn: 'Absent on', approvedAt: 'Approved at',
   reliefTotal: 'Approved fee reductions', category: 'Category', basis: 'Calculation', reason: 'Reason',
   requestedAt: 'Requested', decidedAt: 'Decided', outstanding: 'Outstanding', allocated: 'Applied to fees', dueOn: 'Due date', recordedAt: 'Recorded at',
   effectiveOn: 'Effective date'
@@ -543,8 +544,97 @@ function approver() {
   });
 }
 
+let stopInbox;
+function notifications(user) {
+  const section = card('Notifications');
+  const feedback = element('p', '', { role: 'status' });
+  const feed = element('div');
+  const choices = [['ALL','Inbox'], ['UNREAD','Unread'], ['SNOOZED','Snoozed']];
+  if (user.name === 'staging-owner') choices.push(['ADMISSION','Admissions'], ['ABSENCE','Absences']);
+  else {
+    if (user.name === 'staging-approver') choices.push(['FEES','Fee reminders']);
+    choices.push(['PAYMENT','Payment confirmations']);
+  }
+  let active;
+  let stopped = false;
+  let generation = 0;
+  let loading = false;
+  const filter = form(section, [branch, ['category', 'Show', { choices }]], 'Refresh inbox',
+    data => refresh({ ...data, offset: 0 }));
+  filter.elements.category.value = 'ALL';
+  section.append(feedback, feed);
+  filter.addEventListener('input', () => {
+    generation++;
+    loading = false;
+    active = null;
+    feedback.textContent = 'Refresh to load this selection.';
+    feed.replaceChildren();
+    const links = document.querySelector('nav').children;
+    links[links.length - 1].textContent = 'Notifications';
+  });
+  const titles = { ADMISSION: 'Admission update', PAYMENT: 'Payment confirmed', ABSENCE: 'Student absent',
+    OVERDUE: 'Fee overdue', DUE_TODAY: 'Fee due today', DUE_SOON: 'Fee due within 7 days', UPCOMING: 'Upcoming fee' };
+
+  async function refresh(query, action = 'LIST', key, automatic = false) {
+    if (stopped || (loading && automatic)) return;
+    const current = ++generation;
+    loading = true;
+    const nav = document.querySelector('nav');
+    const badge = nav.children[nav.children.length - 1];
+    const changed = active && active.branchId !== query.branchId;
+    if (changed) {
+      active = null;
+      feed.replaceChildren();
+      badge.textContent = 'Notifications';
+    }
+    try {
+      const page = await request('/v1/notifications', { ...query, action, key }, crypto.randomUUID());
+      if (stopped || current !== generation) return;
+      active = query;
+      badge.textContent = 'Notifications' + (page.unread ? ' (' + page.unread + ')' : '');
+      if (automatic && (section.hidden || feed.contains(document.activeElement))) return;
+      feedback.textContent = page.unread + ' unread in this branch · ' + page.total + ' matching · Updated ' +
+        new Date().toLocaleTimeString();
+      feed.replaceChildren();
+      if (!page.items.length) feed.append(element('p', query.offset ? 'No more notifications.' : 'No notifications in this view.'));
+      for (const item of page.items) {
+        const row = element('div', '', { class: 'queue-item' });
+        const facts = element('div', '', { class: 'result' });
+        show(facts, item);
+        row.append(element('strong', (item.snoozed ? 'Snoozed · ' : item.seen ? '' : 'Unread · ') +
+          (titles[item.kind] || titles[item.status])), facts);
+        if (item.snoozed) row.append(button('Restore', () => refresh(query, 'UNREAD', item.key)));
+        else row.append(button(item.seen ? 'Mark unread' : 'Mark read', () =>
+          refresh(query, item.seen ? 'UNREAD' : 'READ', item.key)),
+          button('Remind tomorrow', () => refresh(query, 'SNOOZE', item.key)));
+        feed.append(row);
+      }
+      if (query.offset) feed.append(button('Previous page', () => refresh({ ...query, offset: query.offset - 25 })));
+      if (query.offset + 25 < page.total) feed.append(button('Next page', () => refresh({ ...query, offset: query.offset + 25 })));
+    } catch (error) {
+      if (stopped || current !== generation) return;
+      feedback.textContent = 'Inbox unavailable. Refresh to try again.';
+      if ([401,403,404].includes(error.status)) {
+        active = null;
+        feed.replaceChildren();
+        badge.textContent = 'Notifications';
+      }
+      if (!automatic) throw error;
+    } finally {
+      if (current === generation) loading = false;
+    }
+  }
+  const poll = () => {
+    if (active && !document.hidden) void refresh(active, 'LIST', undefined, true);
+  };
+  const timer = setInterval(poll, 60000);
+  stopInbox = () => { stopped = true; clearInterval(timer); };
+  return () => { if (!section.hidden) poll(); };
+}
+
 let selectTask;
 function dashboard(user) {
+  const openInbox = notifications(user);
   const tasks = [...workspace.children];
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
@@ -564,10 +654,11 @@ function dashboard(user) {
     title.textContent = names[index + 1];
     notice.textContent = '';
     title.focus();
+    openInbox();
   };
   names.forEach((name, i) => nav.append(button(name, () => selectTask(i - 1))));
   tasks.forEach((task, i) => {
-    const description = descriptions[user.name][i];
+    const description = descriptions[user.name][i] ?? 'Choose a branch for updates. Snoozed reminders return tomorrow (India time).';
     const link = element('button', '', { type: 'button' });
     link.append(element('span', '0' + (i + 1) + '     →'), element('strong', names[i+1]), element('span', description));
     link.onclick = () => selectTask(i);
@@ -581,6 +672,7 @@ function dashboard(user) {
 
 title.tabIndex = -1;
 function render(user) {
+  stopInbox?.();
   document.querySelector('nav')?.remove();
   account.replaceChildren();
   workspace.replaceChildren();
