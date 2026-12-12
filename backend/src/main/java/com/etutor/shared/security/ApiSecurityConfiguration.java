@@ -60,8 +60,7 @@ public class ApiSecurityConfiguration {
                 }
                 if (capacityEnabled) {
                     auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH, OfflineCollectionController.STATEMENT_PATH,
-                    auth.requestMatchers(HttpMethod.GET, StaffAccessController.PATH).authenticated();
-                        OfflineCollectionController.ALLOCATION_QUEUE_PATH).authenticated();
+                        OfflineCollectionController.ALLOCATION_QUEUE_PATH, StaffAccessController.PATH).authenticated();
                     auth.requestMatchers(capacityPatch).authenticated();
                     auth.requestMatchers(onboarding).authenticated();
                 }
