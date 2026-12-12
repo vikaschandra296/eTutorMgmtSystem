@@ -65,6 +65,7 @@ const labels = {
   demandCount: 'Fee demands created', expiresAt: 'Seat hold expires', paymentId: 'Payment ID',
   amount: 'Amount', currency: 'Currency', receiptNumber: 'Receipt number', receiptId: 'Receipt ID',
   journalId: 'Journal ID', requestId: 'Allocation request ID', demandId: 'Fee demand ID',
+  outstanding: 'Outstanding', allocated: 'Applied to fees', dueOn: 'Due date', recordedAt: 'Recorded at',
   effectiveOn: 'Effective date'
 };
 
@@ -226,7 +227,42 @@ function showSettlement(output, result, paymentId) {
   }));
 }
 
+function feeStatement() {
+  const section = card('Fee balance and payments');
+  form(section, [branch, ['feeAccountId', 'Fee account ID', { pattern: uuid }]], 'View statement',
+    async (data, _, output) => {
+      output.replaceChildren();
+      const view = element('div');
+      output.append(view);
+      async function loadPage(cursor) {
+        const query = new URLSearchParams(data);
+        if (cursor) query.set('afterPaymentId', cursor);
+        const result = await request('/v1/finance/fee-statement?' + query);
+        show(view, result);
+        view.append(element('h3', 'Fee demands'));
+        if (!result.demands.length) view.append(element('p', 'No fees have been raised.'));
+        for (const demand of result.demands) {
+          const row = element('div', '', { class: 'queue-item' });
+          show(row, demand);
+          view.append(row);
+        }
+        view.append(element('h3', 'Cash payments'),
+          element('p', 'Only payments applied to a fee demand reduce the outstanding balance.'));
+        if (!result.payments.length) view.append(element('p', 'No cash payments on this page.'));
+        for (const payment of result.payments) {
+          const row = element('div', '', { class: 'queue-item' });
+          showSettlement(row, payment, payment.paymentId);
+          view.append(row);
+        }
+        if (cursor) view.append(button('Latest payments', () => loadPage()));
+        if (result.nextPaymentId) view.append(button('Older payments', () => loadPage(result.nextPaymentId)));
+      }
+      await loadPage();
+    });
+}
+
 function approver() {
+  feeStatement();
   form(card('Approve cash collection'), [branch, payment, date], 'Approve collection',
     async ({ paymentId, ...data }, key, output) => {
       output.replaceChildren();
@@ -273,7 +309,7 @@ function dashboard(user) {
   const descriptions = {
     'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.'],
     'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.'],
-    'staging-approver': ['Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
+    'staging-approver': ['Check outstanding fees, review cash payments and download receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };
   const names = ['Dashboard', ...tasks.map(task => task.querySelector('h2').textContent)];
   selectTask = index => {

@@ -37,7 +37,7 @@ jobs:
         run: |
           {
             echo '### PostgreSQL ${{ matrix.postgres }} staging rehearsal'
-            echo '- Applied and revalidated migrations through V056 and provisioned the restricted API role.'
+            echo '- Applied and revalidated migrations through V057 and provisioned the restricted API role.'
             echo '- Verified onboarding, first-admin bootstrap, invitation delivery and branch access.'
             echo '- Verified admission decisions, contested seat reservation, enrollment and fee initialization.'
             echo '- Applied branch ledger mappings and verified replay, rollback and protection against accidental remapping.'

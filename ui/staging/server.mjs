@@ -148,9 +148,9 @@ const server = createServer(async (req, res) => {
     }
     if (!path.startsWith('/v1/')) return respond(res, 404, { detail: 'Page unavailable.' });
     if (!session?.token) return respond(res, 401, { detail: 'Sign in to continue.' });
-    const canReadQueue = req.method === 'GET' && path === queue && session.user.name === 'staging-approver';
+    const canReadFinance = req.method === 'GET' && (path === queue || path === '/v1/finance/fee-statement') && session.user.name === 'staging-approver';
     const canPost = req.method === 'POST' && routes[session.user.name].test(path);
-    if (!canReadQueue && !canPost) return respond(res, 403, { detail: 'This action is unavailable for your staging role.' });
+    if (!canReadFinance && !canPost) return respond(res, 403, { detail: 'This action is unavailable for your staging role.' });
     const headers = { Authorization: 'Bearer ' + session.token };
     let body;
     if (canPost) {

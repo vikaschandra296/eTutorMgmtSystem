@@ -39,7 +39,7 @@ jobs:
           docker exec pitr-source psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE TABLE recovery_marker(id integer PRIMARY KEY);'
           shopt -s nullglob
           files=(docs/04-database/DB_MIGRATIONS/V*.sql)
-          test "${#files[@]}" -eq 56
+          test "${#files[@]}" -eq 57
           for file in "${files[@]}"; do
             if [[ "$file" == */V032__* ]]; then
               docker exec -i pitr-source psql -X -U postgres -v ON_ERROR_STOP=1 --single-transaction < docs/04-database/validation/LEGACY_FINANCE_FIXTURE.sql
@@ -74,5 +74,5 @@ jobs:
           docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_ASSERTIONS.sql
           docker exec -i pitr-target psql -X -U postgres -v ON_ERROR_STOP=1 < docs/04-database/validation/RECOVERY_BUSINESS_ASSERTIONS.sql
           echo "PASS: exact committed financial WAL boundary recovered and later payment excluded"
-          echo "PASS: 56 migrations and two-tenant financial and isolation assertions after PITR"
+          echo "PASS: 57 migrations and two-tenant financial and isolation assertions after PITR"
           echo "PASS: physical recovery to named restore point; elapsed_seconds=$((SECONDS-start))"

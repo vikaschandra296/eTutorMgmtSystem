@@ -341,11 +341,25 @@ final class AdmissionEnrollmentProbe {
         String secondApproval = approval + secondPending.required("requestId").asText() + "/approval";
         var approvalBody = Map.of("branchId", branch);
         String queue = base + "v1/finance/offline-collections/allocation-requests?branchId=" + branch;
+        UUID statementAccount = admin.queryForObject(
+            "SELECT account_id FROM finance.payment WHERE tenant_id=? AND id=?", UUID.class, tenant, payment);
+        String statementUrl = base + "v1/finance/fee-statement?feeAccountId=" + statementAccount + "&branchId=";
+        String statement = statementUrl + branch;
+        readQueue(401, client, statement, null);
+        readQueue(403, client, statement, checkerToken);
         readQueue(401, client, queue, null);
         readQueue(403, client, queue, checkerToken);
         assertStatus(403, client, base, firstApproval, checkerToken, "first-allocation-approval", approvalBody);
         admin.update("INSERT INTO iam.role_permission VALUES (?,?,'finance.offline_collection.approve_allocation')",
             tenant, checkerRole);
+        readQueue(404, client, statement, otherTenant);
+        readQueue(404, client, statementUrl + wrongBranch, checkerToken);
+        readQueue(400, client, statement + "&afterPaymentId=invalid", checkerToken);
+        readQueue(404, client, statement + "&afterPaymentId=" + UUID.randomUUID(), checkerToken);
+        var beforePosting = readQueue(200, client, statement, checkerToken);
+        assertEquals(2, beforePosting.required("demands").size());
+        assertEquals(payment.toString(), beforePosting.required("payments").get(0).required("paymentId").asText());
+        assertTrue(beforePosting.required("payments").get(0).required("receiptNumber").isTextual());
         readQueue(404, client, queue, otherTenant);
         assertTrue(readQueue(200, client, queue, maker).required("items").isEmpty(), "Maker cannot review own requests");
         var reviewerQueue = base + "v1/finance/offline-collections/allocation-requests?branchId=";
@@ -457,6 +471,10 @@ final class AdmissionEnrollmentProbe {
 
         UUID journal = UUID.fromString(posted.required("journalId").asText());
         UUID demand = firstWon ? demands.getFirst() : demands.getLast();
+        var afterPosting = readQueue(200, client, statement, checkerToken);
+        assertEquals("125.2500", afterPosting.required("allocated").asText());
+        assertEquals(new java.math.BigDecimal(beforePosting.required("outstanding").asText())
+            .subtract(new java.math.BigDecimal("125.2500")).toPlainString(), afterPosting.required("outstanding").asText());
         assertEquals("POSTED", posted.required("status").asText());
         assertEquals(demand.toString(), posted.required("demandId").asText());
         assertEquals(List.of(originalLiability + "=125.2500/0.0000", revenue + "=0.0000/125.2500"), admin.queryForList("""

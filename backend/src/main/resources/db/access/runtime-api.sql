@@ -68,6 +68,7 @@ BEGIN
         finance.approve_offline_cash(uuid,uuid,uuid,date),
         finance.request_offline_cash_allocation(uuid,uuid,uuid,uuid,numeric,date),
         finance.approve_offline_cash_allocation(uuid,uuid,uuid),
+        finance.fee_statement(text,text,uuid,uuid,uuid),
         finance.pending_offline_cash_allocations(text,text,uuid,timestamptz,uuid,integer) TO %I', login_name);
 
     IF enable_relay THEN

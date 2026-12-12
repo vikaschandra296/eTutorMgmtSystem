@@ -20,7 +20,9 @@ For each role, select **Start Keycloak sign-in**, open the new device URL in a p
 3. **Approver** (`staging-approver`). Approve that collection with the branch ID and effective date. Verify `SETTLED` and the receipt number.
 4. **Cashier**. Request allocation to the fee demand using the same payment ID and demand amount. Verify `PENDING`.
 5. **Approver**. Load the branch allocation queue, approve the matching request, verify `POSTED` and the journal ID, then confirm the request leaves the queue.
-6. Verify the journal balances and the demand has zero remaining in the staging database. The current API does not expose the fee balance.
+6. As the approver, open **Fee balance and payments**. Enter the branch ID and fee account ID from enrollment. Verify the demand balance falls by the posted amount. Check the journal independently in the staging database.
+
+   Apply V057 and reapply backend/src/main/resources/db/access/runtime-api.sql before using this feature. Restart the API and staging server. GET /v1/finance/fee-statement requires branchId and feeAccountId. Results include all demands, applied totals and up to 25 offline cash payments ordered newest first. Pass nextPaymentId as afterPaymentId for the next page. Reuse the View statement button to refresh. Only settled payments with complete receipt details support downloads.
 7. Check the backend's separation of duties independently from the UI. The cashier should receive a forbidden response on approval and the approver should be unable to approve a payment they recorded themselves. Use disposable synthetic records for negative checks.
 
 The UI gives inline errors and reuses a command's idempotency key when retrying unchanged input within the form. Open a separate UI tab to work on another application without replacing the current one.
