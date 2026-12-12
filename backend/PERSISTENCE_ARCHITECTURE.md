@@ -14,7 +14,7 @@ External calls must not hold database locks; use transactional outbox and idempo
 
 ### Apply the runtime grants
 
-Use the [runtime grant script](src/main/resources/db/access/runtime-api.sql) after applying migrations through V056. Provision a dedicated login through your deployment tooling and obtain its credentials from the secret store. Run the script from the repository root through a deployment administrator connection that has grant authority on the migrated objects.
+Use the [runtime grant script](src/main/resources/db/access/runtime-api.sql) after applying the canonical migrations. Provision a dedicated login through your deployment tooling and obtain its credentials from the secret store. Run the script from the repository root through a deployment administrator connection that has grant authority on the migrated objects.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -v runtime_role=etutor_api <<'SQL'

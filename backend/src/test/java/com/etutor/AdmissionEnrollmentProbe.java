@@ -30,6 +30,7 @@ final class AdmissionEnrollmentProbe {
 
     static void verify(JdbcTemplate admin, DriverManagerDataSource source, HttpClient client, String base,
             String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group, UUID first, String checker) throws Exception {
+        verifyCalendar(admin, client, base, firstAdmin, otherTenant, tenant, branch);
         verifyTimetable(admin, client, base, firstAdmin, otherTenant, tenant, branch, group);
         var approved = Map.of("branchId", branch, "expectedVersion", 3);
         String firstHold = path(first, "seat-reservation");
@@ -195,6 +196,42 @@ final class AdmissionEnrollmentProbe {
             "branchId", branch, "id", scheduled.required("id").asText(), "revision", 2));
         assertStatus(200, client, base, change, owner, "retire", retire);
         assertStatus(409, client, base, change, owner, "stale-teacher", retire);
+    }
+
+    private static void verifyCalendar(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
+            UUID tenant, UUID branch) throws Exception {
+        String path = "v1/academic/calendar";
+        String entry = path + "/entry";
+        var january = Map.of("branchId", branch, "month", "2029-01");
+        var february = Map.of("branchId", branch, "month", "2029-02");
+        assertStatus(401, client, base, path, null, "calendar-anonymous", january);
+        assertStatus(403, client, base, path, owner, "calendar-denied", january);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'academic.calendar.manage' FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(403, client, base, path, other, "calendar-foreign", january);
+        assertStatus(400, client, base, path, owner, "calendar-invalid-month", Map.of("branchId", branch, "month", "2029-13"));
+        var year = assertStatus(200, client, base, path, owner, "calendar-years", january).required("years").get(0);
+        var create = Map.of("branchId",branch,"yearId",year.required("id").asText(),"revision",0,"cancelled",false,
+            "category","CLOSURE","title","Winter break","start","2029-01-30","end","2029-02-02","description","");
+        var saved = assertStatus(200, client, base, entry, owner, "calendar-create", create);
+        assertEquals(saved, assertStatus(200, client, base, entry, owner, "calendar-create", create));
+        assertEquals(1, assertStatus(200, client, base, path, owner, "calendar-january", january).required("entries").size());
+        assertEquals(1, assertStatus(200, client, base, path, owner, "calendar-february", february).required("entries").size());
+        var update = new java.util.HashMap<String,Object>(create);
+        update.put("id", saved.required("id").asText());
+        update.put("revision", 1);
+        update.put("end", "2030-01-01");
+        assertStatus(404, client, base, entry, owner, "calendar-outside-year", update);
+        update.put("end", "2029-02-01");
+        update.put("title", "Revised break");
+        assertStatus(200, client, base, entry, owner, "calendar-edit", update);
+        assertStatus(409, client, base, entry, owner, "calendar-stale", update);
+        var cancel = Map.of("branchId", branch, "id", saved.required("id").asText(), "revision", 2, "cancelled", true);
+        assertStatus(200, client, base, entry, owner, "calendar-cancel", cancel);
+        assertTrue(assertStatus(200, client, base, path, owner, "calendar-cancelled", february)
+            .required("entries").get(0).required("cancelled").asBoolean());
     }
 
     private static void verifyExams(JdbcTemplate admin, HttpClient client, String base, String owner, String other,

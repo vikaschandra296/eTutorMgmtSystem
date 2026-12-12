@@ -586,6 +586,91 @@ function examinations() {
   }
 }
 
+function academicCalendar() {
+  const section = card('Academic calendar');
+  const view = element('div');
+  const endpoint = '/v1/academic/calendar';
+  const labels = { HOLIDAY: 'Holiday', CLOSURE: 'Closure', EVENT: 'School event' };
+  let generation = 0;
+  const filters = form(section, [branch, ['month', 'Month', { type: 'month', pattern: '[0-9]{4}-[0-9]{2}' }]],
+    'Load calendar', load);
+  filters.addEventListener('input', () => { generation++; view.replaceChildren(); });
+  section.append(view);
+
+  async function load(query) {
+    const current = ++generation;
+    view.replaceChildren();
+    const data = await request(endpoint, query, crypto.randomUUID());
+    if (current !== generation) return;
+    const editor = element('div');
+    const list = element('div');
+    view.append(editor, list);
+    let saving = false;
+
+    async function save(fields, key) {
+      if (saving || current !== generation) return;
+      saving = true;
+      try {
+        await request(endpoint + '/entry', { branchId: query.branchId, ...fields }, key);
+        if (current === generation) await load(query);
+      } catch (error) {
+        if (error.status === 409) throw new Error('This entry changed. Reload the calendar before editing it.');
+        if (error.status === 404) throw new Error('Check that the dates fall within the selected academic year.');
+        throw error;
+      } finally {
+        saving = false;
+      }
+    }
+
+    function edit(entry) {
+      editor.replaceChildren(element('h3', entry ? 'Edit entry' : 'Add an entry'));
+      const node = form(editor, [
+        ['yearId', 'Academic year', { choices: data.years.map(year => [year.id, year.code]) }],
+        ['category', 'Type', { choices: Object.entries(labels) }],
+        ['title', 'Title', { maxlength: 120 }],
+        ['start', 'Start date', { type: 'date' }], ['end', 'End date', { type: 'date' }],
+        ['description', 'Notes (optional)', { maxlength: 500, value: entry?.description || '' }]
+      ], 'Save entry', (values, key) => {
+        if (values.start > values.end) throw new Error('End date must be on or after the start date.');
+        return save({ ...values, cancelled: false, revision: entry?.revision || 0,
+          ...(entry && { id: entry.id }) }, key);
+      });
+      node.elements.start.value = entry?.start || query.month + '-01';
+      node.elements.end.value = entry?.end || node.elements.start.value;
+      if (entry) {
+        for (const name of ['yearId', 'category', 'title']) node.elements.namedItem(name).value = entry[name];
+      } else if (data.years.length === 1) {
+        node.elements.yearId.value = data.years[0].id;
+        if (data.years[0].start > node.elements.start.value) {
+          node.elements.start.value = data.years[0].start;
+          node.elements.end.value = data.years[0].start;
+        }
+      }
+      node.elements.namedItem('title').focus();
+    }
+
+    if (data.years.length) list.append(button('Add entry', () => edit()));
+    else list.append(element('p', 'There is no academic year for this month.'));
+    if (!data.entries.length) list.append(element('p', 'No entries for this month.'));
+    for (const entry of data.entries) {
+      const item = element('div', '', { class: 'queue-item' });
+      const dates = entry.start === entry.end ? entry.start : entry.start + ' to ' + entry.end;
+      item.append(element('strong', entry.title), element('p', dates + ' · ' + labels[entry.category] +
+        (entry.cancelled ? ' · Cancelled' : '')));
+      if (entry.description) item.append(element('p', entry.description));
+      if (!entry.cancelled) {
+        const key = crypto.randomUUID();
+        item.append(button('Edit entry', () => edit(entry)), button('Cancel entry', () => {
+          if (confirm('Cancel ' + entry.title + '?')) {
+            return save({ id: entry.id, revision: entry.revision, cancelled: true }, key);
+          }
+        }));
+      }
+      list.append(item);
+    }
+  }
+}
+
 function owner() {
   const application = card('New application');
   const enrollment = card('Application progress');
@@ -594,6 +679,7 @@ function owner() {
   attendance();
   teachingPlan();
   examinations();
+  academicCalendar();
   const saved = sessionStorage.getItem('etutor-admission-progress');
   if (saved) {
     const { branchId, application, index } = JSON.parse(saved);
@@ -923,7 +1009,7 @@ function dashboard(user) {
   const nav = element('nav', '', { 'aria-label': 'Tasks' });
   const home = element('div', '', { class: 'home' });
   const descriptions = {
-    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.', 'Schedule exams, record marks and publish report cards.'],
+    'staging-owner': ['Enter student and class details to save a draft.', 'Resume the latest application in this tab, from submission to fee setup.', 'Search by name or student number and update guardian details.', 'Mark a class, check absences or review a monthly report.', 'Manage teachers, assign subjects and build a weekly class timetable.', 'Schedule exams, record marks and publish report cards.', 'View and manage holidays, closures and school events.'],
     'staging-cashier': ['Record a payment against a student fee account.', 'Apply an approved payment to a fee demand.', 'Request a concession, discount or scholarship.'],
     'staging-approver': ['Review fee reductions, balances, payments and receipts.', 'Confirm a cash payment using its payment ID.', 'Review pending allocations for a branch.']
   };
