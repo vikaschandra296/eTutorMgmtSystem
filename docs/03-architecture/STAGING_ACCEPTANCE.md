@@ -2,7 +2,7 @@
 
 PostgreSQL 18 is the supported database for the first release and the required version for staging acceptance. PostgreSQL 16 compatibility may be revisited when a customer requires it.
 
-The [Flyway migration validation workflow](../../.github/workflows/flyway-validation.yml) starts a disposable Spring API and PostgreSQL matrix on versions 16 and 18. It applies the canonical migrations and the same runtime grants and branch ledger mapping script used for deployment. The rehearsal uses synthetic school data, signed test tokens and a simulated email provider.
+The [Flyway migration validation workflow](../../.github/workflows/flyway-validation.yml) starts a disposable Spring API and PostgreSQL 18 database. It applies the canonical migrations and the same runtime grants and branch ledger mapping script used for deployment. The rehearsal uses synthetic school data, signed test tokens and a simulated email provider.
 
 For persistent staging, provide a target database, backend deployment and test identity provider with separate requester and approver identities. Apply migrations through V067 and [provision the restricted API login](../../backend/PERSISTENCE_ARCHITECTURE.md#apply-the-runtime-grants). Configure the runtime database connection and the actual staging issuer and audience before running acceptance.
 
