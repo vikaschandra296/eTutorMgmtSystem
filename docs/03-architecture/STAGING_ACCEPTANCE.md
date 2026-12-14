@@ -1,17 +1,18 @@
 # Staging acceptance
 
+PostgreSQL 18 is the supported database for the first release and the required version for staging acceptance. PostgreSQL 16 compatibility may be revisited when a customer requires it.
+
 The [Flyway migration validation workflow](../../.github/workflows/flyway-validation.yml) starts a disposable Spring API and PostgreSQL matrix on versions 16 and 18. It applies the canonical migrations and the same runtime grants and branch ledger mapping script used for deployment. The rehearsal uses synthetic school data, signed test tokens and a simulated email provider.
 
-For persistent staging, provide a target database, backend deployment and test identity provider with separate requester and approver identities. Apply migrations through V056 and [provision the restricted API login](../../backend/PERSISTENCE_ARCHITECTURE.md#apply-the-runtime-grants). Configure the runtime database connection and the actual staging issuer and audience before running acceptance.
+For persistent staging, provide a target database, backend deployment and test identity provider with separate requester and approver identities. Apply migrations through V067 and [provision the restricted API login](../../backend/PERSISTENCE_ARCHITECTURE.md#apply-the-runtime-grants). Configure the runtime database connection and the actual staging issuer and audience before running acceptance.
 
 ## Rehearse on a Windows laptop
 
 Use Docker Desktop in Linux-container mode with its WSL 2 backend. Enable integration for your Ubuntu WSL distribution in Docker Desktop. Open Ubuntu, clone the repository into your Linux home directory, and check out `integration/product-foundation`.
 
-Run each version separately. The script starts an isolated PostgreSQL project, runs the Java acceptance suite in a container, replaces PostgreSQL, and checks that the named volume preserved the expected financial rows. It requires Docker Compose with support for the `!reset` merge tag. Java and Maven run in a container.
+Run the PostgreSQL 18 rehearsal for release acceptance. The script starts an isolated PostgreSQL project, runs the Java acceptance suite in a container, replaces PostgreSQL, and checks that the named volume preserved the expected financial rows. It requires Docker Compose with support for the `!reset` merge tag. Java and Maven run in a container.
 
 ```sh
-bash deploy/staging/rehearse.sh 16
 bash deploy/staging/rehearse.sh 18
 ```
 
