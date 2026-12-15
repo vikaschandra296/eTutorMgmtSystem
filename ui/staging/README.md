@@ -1,6 +1,6 @@
 # eTutor staging UI
 
-This loopback UI uses the existing staging backend and Keycloak device client. Run it in Ubuntu on the Windows staging laptop with Node.js 22 or later and the staging stack already running.
+This loopback UI uses the staging backend and a dedicated Keycloak browser client. Run it in Ubuntu on the Windows staging laptop with Node.js 22 or later and the staging stack already running.
 
 ```bash
 cd ~/eTutorMgmtSystem
@@ -9,11 +9,19 @@ NODE_EXTRA_CA_CERTS="$HOME/.local/share/etutor-staging/tls/ca.crt" node ui/stagi
 
 Open http://127.0.0.1:18081 in the Windows browser. The gateway defaults to the staging API on port 18080 and Keycloak at `https://localhost:8443/realms/etutor-staging`. You can override them with `ETUTOR_STAGING_API_PORT` and `ETUTOR_STAGING_JWT_ISSUER`. Keep the gateway on local loopback.
 
+## Configure browser sign-in
+
+Deploy the backend from this checkout, apply migrations through V067, and reapply the restricted runtime grants before starting the UI. The browser login calls GET /v1/institution/staff-access and needs the new backend image. The manual PostgreSQL 18 walkthrough predating this change needs the updated stack.
+
+In the staging realm, create an OpenID Connect client with ID `etutor-staging-web`. Enable Standard flow and require PKCE S256. Set Client authentication off for this loopback public client. Leave direct password grants, implicit flow and the device grant off. Register the exact redirect URI `http://127.0.0.1:18081/auth/callback`. If overriding the UI port, update the registered URI to match. Configure the same `etutor-api` audience and administrator-managed `tenant_id` access-token mappers as the staging CLI client. eTutor keeps the access token in the gateway process. Keycloak hosts credential entry and remains the token issuer. Click **Sign out** to close the eTutor session. The next eTutor sign-in asks for credentials again.
+
+eTutor reads the active membership and permissions from its own database. Branch pickers include only the signed-in membership’s assigned branches. Role permissions and branch grants are checked again by the API on each operation, regardless of the workspace displayed. Administrators with `iam.admin.invite` can create an administrator invitation. Invitation delivery still depends on the existing mail relay. An administrator explicitly granted `iam.branch.manage` can grant or revoke an existing staff member’s access to branches the administrator manages. Use the target's membership ID from **My access**. The endpoint forbids changes to the signed-in administrator’s own branch grants. Role provisioning and changes still use the deployment administrator process.
+
 ## Browser acceptance
 
 Prepare a synthetic branch and learning group with an available seat, a published synthetic fee structure, authorized staging users with the staging tenant claim, and the branch accounting mappings. Save the branch, group, and fee structure IDs for the walkthrough. The existing staging API accepts record IDs. It currently provides an allocation queue and shows demand IDs on the approver’s fee statement.
 
-For each role, select **Start Keycloak sign-in**, open the new device URL in a private window, complete Keycloak sign-in with the specified test user, then select **Finish sign-in** in the UI. Close all windows in the private session between users so Keycloak starts a new sign-in. The gateway stores the access token in memory and discards it on UI sign-out or expiry.
+For each role, select **Sign in to eTutor**, enter that test account’s credentials on the hosted sign-in screen, and verify the browser returns automatically. In **My access**, confirm the expected workspace and branch names. Sign out between accounts. Use a second synthetic branch without a grant as a negative case. For each role, also exercise its API operation against the unassigned branch and a resource from a separate synthetic tenant, expecting rejection and no state change. The branch picker is a usability check, while the API checks establish isolation.
 
 1. **Admissions administrator** (`staging-owner`). Create a draft with a unique application number and synthetic applicant. Submit, start review, approve, reserve a seat, enroll using a new student number, and initialize fees. Verify `ENROLLED` and save the fee account ID. Use the staging fee demand query to obtain the demand ID and amount for this account.
 2. **Cashier** (`staging-cashier`). Record the demand amount using the fee account ID and a unique cash reference. Verify `PENDING` and pass the payment ID to the approver.
