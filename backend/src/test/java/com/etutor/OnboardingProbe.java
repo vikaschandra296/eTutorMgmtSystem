@@ -34,7 +34,7 @@ final class OnboardingProbe {
         UUID memberRole = admin.queryForObject("SELECT role_id FROM iam.membership_role WHERE tenant_id=? AND membership_id=?",
             UUID.class, tenant, member);
         for (String permission : new String[]{"iam.admin.invite", "institution.branch.create", "academic.year.create",
-                "academic.program.create", "academic.group.create", "admission.application.create", "admission.application.submit",
+                "academic.program.create", "academic.group.create", "academic.timetable.manage", "admission.application.create", "admission.application.submit",
                 "admission.application.review", "admission.application.approve",
                 "admission.application.reserve", "admission.application.enroll", "finance.enrollment.initialize", "finance.offline_collection.record", "finance.offline_collection.approve",
                 "finance.offline_collection.allocate", "finance.offline_collection.approve_allocation"}) {

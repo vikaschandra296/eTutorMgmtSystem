@@ -30,6 +30,8 @@ final class AdmissionEnrollmentProbe {
 
     static void verify(JdbcTemplate admin, DriverManagerDataSource source, HttpClient client, String base,
             String firstAdmin, String otherTenant, UUID tenant, UUID branch, UUID group, UUID first, String checker) throws Exception {
+        verifyCalendar(admin, client, base, firstAdmin, otherTenant, tenant, branch);
+        verifyTimetable(admin, client, base, firstAdmin, otherTenant, tenant, branch, group);
         var approved = Map.of("branchId", branch, "expectedVersion", 3);
         String firstHold = path(first, "seat-reservation");
         assertStatus(403, client, base, firstHold, firstAdmin, "no-permission", approved);
@@ -111,6 +113,7 @@ final class AdmissionEnrollmentProbe {
         UUID enrollmentId = UUID.fromString(enrolled.required("enrollmentId").asText());
         assertEquals("ENROLLING", enrolled.required("status").asText());
         assertEquals(4, enrolled.required("version").longValue());
+        verifyProfiles(client, base, firstAdmin, branch, wrongBranch, otherTenant, enrolled.required("studentId").asText());
         assertStatus(409, client, base, conversion, firstAdmin, "duplicate-enrollment", enrollment);
         assertStatus(409, client, base, path(loser, "seat-reservation"), firstAdmin, "after-enrollment", approved);
         assertEquals("COMMITTED", admin.queryForObject("""
@@ -125,6 +128,440 @@ final class AdmissionEnrollmentProbe {
               AND payload->>'enrollmentId'=?
             """, Integer.class, tenant, winner, enrollmentId.toString()));
         verifyFeeInitialization(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, winner, enrollmentId, checker);
+    }
+
+    private static void verifyTimetable(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
+            UUID tenant, UUID branch, UUID group) throws Exception {
+        String path = "v1/academic/timetable";
+        String change = path + "/change";
+        var scope = Map.of("branchId", branch);
+        assertStatus(401, client, base, path, null, "anonymous", scope);
+        assertStatus(403, client, base, path, owner, "no-plan", scope);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'academic.timetable.manage' FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(404, client, base, path, other, "foreign", scope);
+        UUID second = UUID.randomUUID();
+        admin.update("""
+            INSERT INTO academic.learning_group(tenant_id,id,branch_id,year_id,program_id,code,capacity)
+            SELECT tenant_id,?,branch_id,year_id,program_id,'PLAN-B',capacity FROM academic.learning_group
+            WHERE tenant_id=? AND id=?
+            """, second, tenant, group);
+        var teacher = Map.of("branchId", branch, "action", "CREATE_TEACHER", "code", "T01", "name", "Alex", "email", "");
+        var first = assertStatus(200, client, base, change, owner, "teacher-one", teacher);
+        assertEquals(first, assertStatus(200, client, base, change, owner, "teacher-one", teacher));
+        assertStatus(409, client, base, change, owner, "teacher-duplicate", teacher);
+        String alex = first.required("id").asText();
+        String sam = assertStatus(200, client, base, change, owner, "teacher-two",
+            Map.of("branchId", branch, "action", "CREATE_TEACHER", "code", "T02", "name", "Sam", "email", "")).required("id").asText();
+        var ids = new java.util.ArrayList<String>();
+        for (var person : List.of(alex, sam)) {
+            for (var classroom : List.of(group, second)) {
+                ids.add(assertStatus(200, client, base, change, owner, "assignment-" + ids.size(),
+                    Map.of("branchId", branch, "action", "ASSIGN", "teacherId", person, "groupId", classroom,
+                        "subject", "Math")).required("id").asText());
+            }
+        }
+        var slot = new java.util.HashMap<String,Object>(Map.of("branchId", branch, "action", "SCHEDULE",
+            "assignmentId", ids.get(0), "day", 1, "start", "09:00", "end", "10:00", "room", "Lab 1"));
+        var scheduled = assertStatus(200, client, base, change, owner, "slot-one", slot);
+        slot.put("start", "09:30");
+        slot.put("room", "Lab 2");
+        slot.put("assignmentId", ids.get(1));
+        assertStatus(409, client, base, change, owner, "teacher-conflict", slot);
+        slot.put("assignmentId", ids.get(2));
+        assertStatus(409, client, base, change, owner, "class-conflict", slot);
+        slot.put("room", "lab  1");
+        slot.put("assignmentId", ids.get(3));
+        assertStatus(409, client, base, change, owner, "room-conflict", slot);
+        slot.put("start", "10:00");
+        assertStatus(400, client, base, change, owner, "empty-slot", slot);
+        slot.put("end", "11:00");
+        assertStatus(200, client, base, change, owner, "adjacent", slot);
+        var plan = assertStatus(200, client, base, path, owner, "schedule", scope);
+        assertEquals(2, plan.required("periods").size());
+        assertEquals(4, plan.required("assignments").size());
+        slot.put("action", "RESCHEDULE");
+        slot.put("assignmentId", ids.get(0));
+        slot.put("id", scheduled.required("id").asText());
+        slot.put("revision", 1);
+        slot.put("day", 2);
+        assertStatus(200, client, base, change, owner, "move-lesson", slot);
+        assertStatus(409, client, base, change, owner, "stale-move", slot);
+        var retire = Map.of("branchId", branch, "action", "EDIT_TEACHER", "id", alex,
+            "name", "Alex", "email", "", "active", false, "revision", 1);
+        assertStatus(409, client, base, change, owner, "still-teaching", retire);
+        assertStatus(200, client, base, change, owner, "remove-period", Map.of("action", "REMOVE_PERIOD",
+            "branchId", branch, "id", scheduled.required("id").asText(), "revision", 2));
+        assertStatus(200, client, base, change, owner, "retire", retire);
+        assertStatus(409, client, base, change, owner, "stale-teacher", retire);
+    }
+
+    private static void verifyCalendar(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
+            UUID tenant, UUID branch) throws Exception {
+        String path = "v1/academic/calendar";
+        String entry = path + "/entry";
+        var january = Map.of("branchId", branch, "month", "2029-01");
+        var february = Map.of("branchId", branch, "month", "2029-02");
+        assertStatus(401, client, base, path, null, "calendar-anonymous", january);
+        assertStatus(403, client, base, path, owner, "calendar-denied", january);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'academic.calendar.manage' FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(403, client, base, path, other, "calendar-foreign", january);
+        assertStatus(400, client, base, path, owner, "calendar-invalid-month", Map.of("branchId", branch, "month", "2029-13"));
+        var year = assertStatus(200, client, base, path, owner, "calendar-years", january).required("years").get(0);
+        var create = Map.of("branchId",branch,"yearId",year.required("id").asText(),"revision",0,"cancelled",false,
+            "category","CLOSURE","title","Winter break","start","2029-01-30","end","2029-02-02","description","");
+        var saved = assertStatus(200, client, base, entry, owner, "calendar-create", create);
+        assertEquals(saved, assertStatus(200, client, base, entry, owner, "calendar-create", create));
+        assertEquals(1, assertStatus(200, client, base, path, owner, "calendar-january", january).required("entries").size());
+        assertEquals(1, assertStatus(200, client, base, path, owner, "calendar-february", february).required("entries").size());
+        var update = new java.util.HashMap<String,Object>(create);
+        update.put("id", saved.required("id").asText());
+        update.put("revision", 1);
+        update.put("end", "2030-01-01");
+        assertStatus(404, client, base, entry, owner, "calendar-outside-year", update);
+        update.put("end", "2029-02-01");
+        update.put("title", "Revised break");
+        assertStatus(200, client, base, entry, owner, "calendar-edit", update);
+        assertStatus(409, client, base, entry, owner, "calendar-stale", update);
+        var cancel = Map.of("branchId", branch, "id", saved.required("id").asText(), "revision", 2, "cancelled", true);
+        assertStatus(200, client, base, entry, owner, "calendar-cancel", cancel);
+        assertTrue(assertStatus(200, client, base, path, owner, "calendar-cancelled", february)
+            .required("entries").get(0).required("cancelled").asBoolean());
+    }
+
+    private static void verifyTeacherWorkspace(JdbcTemplate admin, HttpClient client, String base, String owner, String teacherToken,
+            UUID tenant, UUID branch, UUID group, UUID enrollment) throws Exception {
+        String workspace = "v1/academic/teacher-workspace";
+        String exams = "v1/academic/exams";
+        String attendance = "v1/attendance/register";
+        String homework = "v1/academic/homework/change";
+        var scope = Map.of("branchId",branch);
+        assertStatus(403, client, base, workspace, teacherToken, "teacher-no-role", scope);
+        UUID member = admin.queryForObject("SELECT id FROM iam.membership WHERE tenant_id=? AND subject='cash-checker'",
+            UUID.class, tenant);
+        UUID role = UUID.randomUUID();
+        admin.update("INSERT INTO iam.role VALUES (?,?,'TEACHER_TEST')", tenant, role);
+        admin.update("INSERT INTO iam.membership_role VALUES (?,?,?)", tenant, member, role);
+        admin.update("INSERT INTO iam.role_permission VALUES (?,?,'academic.teacher.work')", tenant, role);
+        assertStatus(404, client, base, workspace, teacherToken, "teacher-unlinked", scope);
+        UUID profile = UUID.randomUUID();
+        UUID assignment = UUID.randomUUID();
+        admin.update("""
+            INSERT INTO academic.teacher_profile(tenant_id,branch_id,id,staff_code,display_name,email)
+            VALUES (?,?,?,'FIXTURE-T','Test teacher','')
+            """, tenant, branch, profile);
+        admin.update("INSERT INTO academic.teacher_account(tenant_id,branch_id,teacher_id,member_id) VALUES (?,?,?,?)",
+            tenant, branch, profile, member);
+        admin.update("""
+            INSERT INTO academic.teaching_assignment(tenant_id,branch_id,id,teacher_id,group_id,subject_name)
+            VALUES (?,?,?,?,?,'Math')
+            """, tenant, branch, assignment, profile, group);
+        admin.update("""
+            INSERT INTO academic.weekly_period(tenant_id,branch_id,assignment_id,weekday,starts_at,ends_at,room)
+            VALUES (?,?,?,1,TIME '12:00',TIME '13:00','Room T')
+            """, tenant, branch, assignment);
+        var teacherView = assertStatus(200, client, base, workspace, teacherToken, "teacher-view", scope);
+        assertEquals(1, teacherView.required("periods").size());
+        var day = Map.of("branchId",branch,"groupId",group,"date","2029-02-05");
+        assertStatus(200, client, base, attendance, teacherToken, "teacher-attendance", day);
+        var attendanceMarks = new java.util.HashMap<String,Object>(day);
+        attendanceMarks.put("marks",List.of(Map.of("enrollmentId",enrollment,"mark","PRESENT","revision",0)));
+        assertStatus(200, client, base, "v1/attendance/marks", teacherToken, "teacher-attendance-write", attendanceMarks);
+        UUID otherGroup = admin.queryForObject("SELECT id FROM academic.learning_group WHERE tenant_id=? AND code='PLAN-B'",
+            UUID.class, tenant);
+        assertStatus(404, client, base, attendance, teacherToken, "teacher-wrong-class",
+            Map.of("branchId",branch,"groupId",otherGroup,"date","2029-02-05"));
+        var work = new java.util.HashMap<String,Object>(Map.of("action","CREATE","branchId",branch,"groupId",group,
+            "subject","Math","title","Teacher homework","instructions","Read page 1.","due","2029-02-05"));
+        assertStatus(200, client, base, homework, teacherToken, "teacher-homework", work);
+        work.put("subject","History");
+        assertStatus(404, client, base, homework, teacherToken, "teacher-wrong-subject", work);
+        work.put("subject","Math");
+        var exam = Map.ofEntries(Map.entry("branchId",branch),Map.entry("action","SCHEDULE"),Map.entry("groupId",group),
+            Map.entry("title","Teacher marks test"),Map.entry("subject","Math"),Map.entry("date","2029-02-06"),
+            Map.entry("start","10:00"),Map.entry("end","11:00"),Map.entry("room","Room T"),
+            Map.entry("max","50"),Map.entry("pass","20"));
+        assertStatus(404, client, base, exams+"/change", teacherToken, "teacher-no-schedule", exam);
+        var draft = assertStatus(200, client, base, exams+"/change", owner, "teacher-test-exam", exam);
+        var cmd = new java.util.HashMap<String,Object>(Map.of("branchId",branch,"action","ROSTER",
+            "id",draft.required("id").asText(),"revision",1));
+        assertStatus(200, client, base, exams+"/change", owner, "teacher-exam-roster", cmd);
+        cmd.put("action","MARK");
+        cmd.put("revision",2);
+        cmd.put("marks",List.of(Map.of("id",enrollment,"score","33","absent",false)));
+        assertStatus(200, client, base, exams+"/change", teacherToken, "teacher-marks", cmd);
+        cmd.remove("marks");
+        cmd.put("revision",3);
+        cmd.put("action","PUBLISH");
+        assertStatus(404, client, base, exams+"/change", teacherToken, "teacher-no-publish", cmd);
+        UUID unrelatedExam = UUID.randomUUID();
+        admin.update("""
+            INSERT INTO academic.exam(tenant_id,branch_id,id,group_id,subject,title,exam_day,starts_at,ends_at,room,maximum,pass_mark)
+            VALUES (?,?,?,?,'History','Unrelated subject',DATE '2029-02-07',TIME '10:00',TIME '11:00','Room T',50,20)
+            """, tenant, branch, unrelatedExam, group);
+        assertStatus(404, client, base, exams+"/change", teacherToken, "teacher-unrelated-exam",
+            Map.of("branchId",branch,"action","MARK","revision",1,"id",unrelatedExam,
+                "marks",List.of(Map.of("id",enrollment,"score","25","absent",false))));
+        var examList = assertStatus(200, client, base, exams, teacherToken, "teacher-exams", scope);
+        assertEquals(2, examList.required("exams").size());
+        assertTrue(examList.required("subjects").isEmpty());
+        admin.update("DELETE FROM academic.teacher_account WHERE tenant_id=? AND branch_id=? AND teacher_id=?", tenant, branch, profile);
+        assertStatus(404, client, base, homework, teacherToken, "teacher-homework", work);
+        assertStatus(404, client, base, attendance, teacherToken, "teacher-revoked", day);
+    }
+
+    private static void verifyHomework(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
+            UUID tenant, UUID branch, UUID group, UUID enrollment) throws Exception {
+        String board = "v1/academic/homework";
+        String change = board + "/change";
+        var month = Map.of("branchId",branch,"month","2029-02");
+        assertStatus(401, client, base, board, null, "homework-anonymous", month);
+        assertStatus(403, client, base, board, owner, "homework-denied", month);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'academic.homework.manage' FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(403, client, base, board, other, "homework-foreign", month);
+        var draft = Map.of("branchId",branch,"action","CREATE","groupId",group,"subject","Math",
+            "title","Fractions","instructions","Solve questions 1 to 5.","due","2029-02-02");
+        var saved = assertStatus(200, client, base, change, owner, "homework-create", draft);
+        assertEquals(saved, assertStatus(200, client, base, change, owner, "homework-create", draft));
+        var id = saved.required("id").asText();
+        var edit = new java.util.HashMap<String,Object>(draft);
+        edit.put("action","EDIT");
+        edit.put("id",id);
+        edit.put("revision",1);
+        edit.put("title","Equivalent fractions");
+        assertStatus(200, client, base, change, owner, "homework-edit", edit);
+        assertStatus(409, client, base, change, owner, "homework-edit-stale", edit);
+        var publish = Map.of("branchId",branch,"action","PUBLISH","id",id,"revision",2);
+        assertStatus(200, client, base, change, owner, "homework-publish", publish);
+        edit.put("revision",3);
+        assertStatus(409, client, base, change, owner, "homework-edit-published", edit);
+        var detail = Map.of("branchId",branch,"month","2029-02","id",id);
+        var roster = assertStatus(200, client, base, board, owner, "homework-roster", detail);
+        assertEquals(1, roster.required("items").get(0).required("total").asInt());
+        assertEquals(enrollment.toString(), roster.required("students").get(0).required("id").asText());
+        assertTrue(assertStatus(200, client, base, board, owner, "homework-list", month).required("students").isEmpty());
+        var marks = new java.util.HashMap<String,Object>(Map.of("branchId",branch,"id",id,"revision",3,
+            "action","COMPLETE","marks",List.of(Map.of("id",enrollment,"completed",true),
+                Map.of("id",UUID.randomUUID(),"completed",true))));
+        assertStatus(404, client, base, change, owner, "homework-atomic", marks);
+        marks.put("marks",List.of(Map.of("id",enrollment,"completed",true)));
+        assertStatus(200, client, base, change, owner, "homework-complete", marks);
+        assertStatus(409, client, base, change, owner, "homework-stale", marks);
+        assertEquals(1, assertStatus(200, client, base, board, owner, "homework-completed", detail)
+            .required("items").get(0).required("completed").asInt());
+        marks.put("revision",4);
+        marks.put("marks",List.of(Map.of("id",enrollment,"completed",false)));
+        assertStatus(200, client, base, change, owner, "homework-reopen", marks);
+        assertFalse(assertStatus(200, client, base, board, owner, "homework-pending", detail)
+            .required("students").get(0).required("completed").asBoolean());
+    }
+
+    private static void verifyExams(JdbcTemplate admin, HttpClient client, String base, String owner, String other,
+            UUID tenant, UUID branch, UUID group, UUID enrollment) throws Exception {
+        String list = "v1/academic/exams";
+        String change = list + "/change";
+        var scope = Map.of("branchId", branch);
+        assertStatus(401, client, base, list, null, "anonymous", scope);
+        assertStatus(403, client, base, list, owner, "no-exams", scope);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT tenant_id,id,'academic.exam.manage' FROM iam.role WHERE tenant_id=? AND code='INSTITUTION_ADMIN'
+            """, tenant);
+        assertStatus(403, client, base, list, other, "foreign", scope);
+        var schedule = Map.ofEntries(Map.entry("branchId", branch), Map.entry("action", "SCHEDULE"),
+            Map.entry("groupId", group), Map.entry("subject", "Math"), Map.entry("title", "Midterm"),
+            Map.entry("date", "2029-02-01"), Map.entry("start", "09:00"), Map.entry("end", "10:00"),
+            Map.entry("room", "Room 1"), Map.entry("max", "100"), Map.entry("pass", "40"));
+        var exam = assertStatus(200, client, base, change, owner, "schedule-exam", schedule);
+        assertEquals(exam, assertStatus(200, client, base, change, owner, "schedule-exam", schedule));
+        assertStatus(409, client, base, change, owner, "overlap", schedule);
+        var body = new java.util.HashMap<String,Object>(Map.of("branchId", branch,
+            "id", exam.required("id").asText(), "revision", 1, "action", "PUBLISH"));
+        assertStatus(409, client, base, change, owner, "empty-publish", body);
+        body.put("action", "ROSTER");
+        assertStatus(200, client, base, change, owner, "exam-roster", body);
+        body.put("revision", 2);
+        body.put("action", "MARK");
+        body.put("marks", List.of(Map.of("id", enrollment, "score", "101", "absent", false)));
+        assertStatus(409, client, base, change, owner, "above-max", body);
+        body.put("marks", List.of(Map.of("id", enrollment, "score", "86", "absent", false)));
+        assertStatus(200, client, base, change, owner, "mark-exam", body);
+        assertStatus(409, client, base, change, owner, "stale-exam", body);
+        body.remove("marks");
+        body.put("action", "PUBLISH");
+        body.put("revision", 3);
+        assertStatus(200, client, base, change, owner, "publish-exam", body);
+        var result = assertStatus(200, client, base, list, owner, "exam-results", scope).required("exams").get(0);
+        assertTrue(result.required("published").asBoolean());
+        assertEquals("B", result.required("results").get(0).required("grade").asText());
+        body.put("revision", 4);
+        body.put("action", "ROSTER");
+        assertStatus(409, client, base, change, owner, "locked", body);
+    }
+
+    private static void verifyRelief(JdbcTemplate admin, HttpClient client, String base, String maker, String approver,
+            UUID tenant, UUID branch, UUID checkerRole, UUID account, UUID demand, String statement, String expected) throws Exception {
+        String path = "v1/finance/relief";
+        String decide = path + "/decision";
+        var request = new java.util.HashMap<String,Object>(Map.of("branchId", branch, "feeAccountId", account,
+            "demandId", demand, "category", "DISCOUNT", "basis", "PERCENT", "value", "10", "reason", "Test award"));
+        assertStatus(403, client, base, path, maker, "no-award", request);
+        admin.update("""
+            INSERT INTO iam.role_permission(tenant_id,role_id,permission_code)
+            SELECT r.tenant_id,r.id,p.code FROM iam.role r
+            CROSS JOIN (VALUES ('finance.relief.request'),('finance.relief.decide')) p(code)
+            WHERE r.tenant_id=? AND r.code='INSTITUTION_ADMIN'
+            """, tenant);
+        admin.update("INSERT INTO iam.role_permission VALUES (?,?,'finance.relief.decide')", tenant, checkerRole);
+        var pending = assertStatus(202, client, base, path, maker, "discount", request);
+        assertEquals(pending, assertStatus(202, client, base, path, maker, "discount", request));
+        assertStatus(409, client, base, path, maker, "duplicate-discount", request);
+        request.put("category", "SCHOLARSHIP");
+        request.put("value", "101");
+        assertStatus(400, client, base, path, maker, "bad-rate", request);
+        request.put("value", "100");
+        var scholarship = assertStatus(202, client, base, path, maker, "scholarship", request);
+        var decision = new java.util.HashMap<String,Object>(Map.of("branchId", branch, "feeAccountId", account,
+            "requestId", pending.required("requestId").asText(), "decision", "APPROVED"));
+        var before = readQueue(200, client, statement, approver);
+        assertEquals(2, before.required("adjustments").size());
+        assertStatus(403, client, base, decide, maker, "self", decision);
+        var approved = assertStatus(200, client, base, decide, approver, "approve-discount", decision);
+        assertEquals(approved, assertStatus(200, client, base, decide, approver, "approve-discount", decision));
+        decision.put("requestId", scholarship.required("requestId").asText());
+        assertStatus(409, client, base, decide, approver, "excess", decision);
+        decision.put("decision", "REJECTED");
+        assertStatus(200, client, base, decide, approver, "reject", decision);
+        request.put("category", "CONCESSION");
+        request.put("basis", "FIXED");
+        request.put("value", "5");
+        var concession = assertStatus(202, client, base, path, maker, "concession", request);
+        decision.put("requestId", concession.required("requestId").asText());
+        decision.put("decision", "APPROVED");
+        assertStatus(200, client, base, decide, approver, "approve-concession", decision);
+        var after = readQueue(200, client, statement, approver);
+        var feeItems = inbox(client, base, approver, branch, "FEES").required("items");
+        var outstanding = java.math.BigDecimal.ZERO;
+        for (var fee : feeItems) outstanding = outstanding.add(new java.math.BigDecimal(fee.required("outstanding").asText()));
+        assertEquals(after.required("outstanding").asText(), outstanding.toPlainString());
+        assertTrue(inbox(client, base, approver, branch, "PAYMENT").required("items").get(0).hasNonNull("receiptNumber"));
+        assertEquals(0, inbox(client, base, approver, branch, "ADMISSION").required("total").asInt());
+        var total = new java.math.BigDecimal(expected).add(new java.math.BigDecimal("5.0000"));
+        assertEquals(total.toPlainString(), after.required("reliefTotal").asText());
+        assertEquals(before.required("allocated"), after.required("allocated"));
+        // A stale full-price allocation must fail before the original payment cap check.
+        admin.execute(("""
+            DO $test$
+            DECLARE school uuid := '%s'; fee uuid := '%s'; charge uuid := '%s';
+            BEGIN
+                PERFORM set_config('app.tenant_id',school::text,true);
+                INSERT INTO finance.allocation(tenant_id,payment_id,demand_id,account_id,amount)
+                SELECT school,p.id,charge,fee,d.amount FROM finance.payment p JOIN finance.demand d
+                    ON d.tenant_id=p.tenant_id AND d.account_id=p.account_id
+                WHERE p.tenant_id=school AND p.account_id=fee AND d.id=charge LIMIT 1;
+                RAISE EXCEPTION 'Adjusted fee cap was ignored';
+            EXCEPTION WHEN check_violation THEN
+                IF SQLERRM <> 'Allocation exceeds adjusted fee' THEN RAISE; END IF;
+            END
+            $test$;
+            """).formatted(tenant, account, demand));
+        assertEquals(new java.math.BigDecimal(before.required("outstanding").asText()).subtract(total).toPlainString(),
+            after.required("outstanding").asText());
+    }
+
+    private static JsonNode inbox(HttpClient client, String base, String user, UUID branch, String category) throws Exception {
+        return assertStatus(200, client, base, "v1/notifications", user, "list-notices",
+            Map.of("branchId", branch, "category", category, "action", "LIST", "offset", 0));
+    }
+
+    private static void verifyAttendance(HttpClient client, String base, String owner, String other,
+            UUID branch, UUID group, UUID enrollment) throws Exception {
+        String register = "v1/attendance/register";
+        String marks = "v1/attendance/marks";
+        var day = Map.of("branchId", branch, "groupId", group, "date", "2029-01-06");
+        assertStatus(401, client, base, register, null, "no-login", day);
+        assertStatus(404, client, base, register, other, "other-school", day);
+        assertStatus(404, client, base, register, owner, "unknown-group",
+            Map.of("branchId", branch, "groupId", UUID.randomUUID(), "date", "2029-01-06"));
+        var row = assertStatus(200, client, base, register, owner, "roster", day).get(0);
+        assertEquals(enrollment.toString(), row.required("enrollmentId").asText());
+        assertTrue(row.required("mark").isNull());
+        var absent = Map.of("enrollmentId", enrollment, "mark", "ABSENT", "revision", 0);
+        var batch = new java.util.HashMap<String,Object>(day);
+        batch.put("marks", List.of(absent, absent));
+        assertStatus(400, client, base, marks, owner, "duplicate-mark", batch);
+        batch.put("marks", List.of(absent, Map.of("enrollmentId", UUID.randomUUID(), "mark", "PRESENT", "revision", 0)));
+        assertStatus(404, client, base, marks, owner, "bad-mark", batch);
+        batch.put("marks", List.of(absent));
+        var saved = assertStatus(200, client, base, marks, owner, "mark-class", batch);
+        assertEquals(1, saved.required("saved").asInt());
+        assertEquals(saved, assertStatus(200, client, base, marks, owner, "mark-class", batch));
+        assertStatus(409, client, base, marks, owner, "stale-mark", batch);
+        String notices = "v1/notifications";
+        var filter = new java.util.HashMap<String,Object>(Map.of("branchId", branch, "category", "ABSENCE", "action", "LIST", "offset", 0));
+        assertStatus(401, client, base, notices, null, "anonymous", filter);
+        assertStatus(404, client, base, notices, other, "foreign", filter);
+        var absentNotice = inbox(client, base, owner, branch, "ABSENCE").required("items").get(0);
+        assertEquals("2029-01-06", absentNotice.required("absentOn").asText());
+        filter.put("key", absentNotice.required("key").asText());
+        filter.put("action", "READ");
+        assertStatus(200, client, base, notices, owner, "read", filter);
+        assertTrue(inbox(client, base, owner, branch, "ABSENCE").required("items").get(0).required("seen").asBoolean());
+        filter.put("action", "SNOOZE");
+        assertStatus(200, client, base, notices, owner, "snooze", filter);
+        assertEquals(0, inbox(client, base, owner, branch, "ABSENCE").required("total").asInt());
+        assertEquals(1, inbox(client, base, owner, branch, "SNOOZED").required("total").asInt());
+        filter.put("action", "UNREAD");
+        assertStatus(200, client, base, notices, owner, "restore", filter);
+        assertFalse(inbox(client, base, owner, branch, "ABSENCE").required("items").get(0).required("seen").asBoolean());
+        assertTrue(inbox(client, base, owner, branch, "ADMISSION").required("total").asInt()>0);
+        var report = assertStatus(200, client, base, register, owner, "absence", day).get(0);
+        assertEquals("2029-01-06", report.required("absenceDates").get(0).asText());
+        batch.put("marks", List.of(Map.of("enrollmentId", enrollment, "mark", "LATE", "revision", 1)));
+        assertStatus(200, client, base, marks, owner, "correct-mark", batch);
+        var corrected = assertStatus(200, client, base, register, owner, "corrected", day).get(0);
+        assertEquals(0, inbox(client, base, owner, branch, "ABSENCE").required("total").asInt());
+        assertStatus(404, client, base, notices, owner, "stale", filter);
+        assertEquals(1, corrected.required("late").asInt());
+        assertTrue(corrected.required("absenceDates").isEmpty());
+        assertEquals(0, assertStatus(200, client, base, register, owner, "next-month",
+            Map.of("branchId", branch, "groupId", group, "date", "2029-02-01")).get(0).required("late").asInt());
+    }
+
+    private static void verifyProfiles(HttpClient client, String base, String owner, UUID branch, UUID wrong,
+            String otherTenant, String student) throws Exception {
+        String search = "v1/students/search";
+        String profile = "v1/students/profile";
+        String update = profile + "/update";
+        var query = Map.of("branchId", branch, "query", "first-stud");
+        assertStatus(401, client, base, search, null, "anonymous", query);
+        assertStatus(400, client, base, search, owner, "empty-search", Map.of("branchId", branch, "query", " "));
+        var hit = assertStatus(200, client, base, search, owner, "lookup", query).required("items").get(0);
+        assertEquals(student, hit.required("studentId").asText());
+        assertFalse(hit.has("guardianPhone"));
+        var target = Map.of("branchId", branch, "studentId", student);
+        assertStatus(404, client, base, profile, otherTenant, "foreign-profile", target);
+        assertStatus(404, client, base, profile, owner, "wrong-branch", Map.of("branchId", wrong, "studentId", student));
+        assertEquals(0, assertStatus(200, client, base, profile, owner, "initial", target).required("revision").asInt());
+        var edit = Map.of("branchId", branch, "studentId", student, "preferredName", "DemoStudent",
+            "guardianName", "Test Guardian", "guardianPhone", "+911234567890", "revision", 0);
+        var saved = assertStatus(200, client, base, update, owner, "profile-save", edit);
+        assertEquals(saved, assertStatus(200, client, base, update, owner, "profile-save", edit));
+        assertStatus(409, client, base, update, owner, "stale-profile", edit);
+        var updated = assertStatus(200, client, base, profile, owner, "read-profile", target);
+        assertEquals(1, updated.required("revision").asInt());
+        assertEquals("Test Guardian", updated.required("guardianName").asText());
+        assertEquals("FIRST-STUDENT", updated.required("studentNo").asText());
+        assertEquals(1, assertStatus(200, client, base, search, owner, "by-name",
+            Map.of("branchId", branch, "query", "demostudent")).required("items").size());
     }
 
     private static void verifyFeeInitialization(JdbcTemplate admin, HttpClient client, String base,
@@ -163,6 +600,9 @@ final class AdmissionEnrollmentProbe {
         assertEquals("ENROLLED", initialized.required("status").asText());
         assertEquals(5, initialized.required("version").longValue());
         assertEquals(2, initialized.required("demandCount").intValue());
+        verifyHomework(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, enrollment);
+        verifyExams(admin, client, base, firstAdmin, otherTenant, tenant, branch, group, enrollment);
+        verifyAttendance(client, base, firstAdmin, otherTenant, branch, group, enrollment);
         UUID feeAccount = UUID.fromString(initialized.required("feeAccountId").asText());
         assertEquals("INR", admin.queryForObject("""
             SELECT currency FROM finance.fee_account WHERE tenant_id=? AND id=? AND enrollment_id=?
@@ -177,6 +617,7 @@ final class AdmissionEnrollmentProbe {
               AND payload->>'feeAccountId'=?
             """, Integer.class, tenant, application, feeAccount.toString()));
         verifyOfflineCollection(admin, client, base, firstAdmin, otherTenant, tenant, branch, wrongBranch, feeAccount, checker);
+        verifyTeacherWorkspace(admin, client, base, firstAdmin, checker, tenant, branch, group, enrollment);
     }
 
     private static void verifyOfflineCollection(JdbcTemplate admin, HttpClient client, String base, String firstAdmin,
@@ -341,11 +782,25 @@ final class AdmissionEnrollmentProbe {
         String secondApproval = approval + secondPending.required("requestId").asText() + "/approval";
         var approvalBody = Map.of("branchId", branch);
         String queue = base + "v1/finance/offline-collections/allocation-requests?branchId=" + branch;
+        UUID statementAccount = admin.queryForObject(
+            "SELECT account_id FROM finance.payment WHERE tenant_id=? AND id=?", UUID.class, tenant, payment);
+        String statementUrl = base + "v1/finance/fee-statement?feeAccountId=" + statementAccount + "&branchId=";
+        String statement = statementUrl + branch;
+        readQueue(401, client, statement, null);
+        readQueue(403, client, statement, checkerToken);
         readQueue(401, client, queue, null);
         readQueue(403, client, queue, checkerToken);
         assertStatus(403, client, base, firstApproval, checkerToken, "first-allocation-approval", approvalBody);
         admin.update("INSERT INTO iam.role_permission VALUES (?,?,'finance.offline_collection.approve_allocation')",
             tenant, checkerRole);
+        readQueue(404, client, statement, otherTenant);
+        readQueue(404, client, statementUrl + wrongBranch, checkerToken);
+        readQueue(400, client, statement + "&afterPaymentId=invalid", checkerToken);
+        readQueue(404, client, statement + "&afterPaymentId=" + UUID.randomUUID(), checkerToken);
+        var beforePosting = readQueue(200, client, statement, checkerToken);
+        assertEquals(2, beforePosting.required("demands").size());
+        assertEquals(payment.toString(), beforePosting.required("payments").get(0).required("paymentId").asText());
+        assertTrue(beforePosting.required("payments").get(0).required("receiptNumber").isTextual());
         readQueue(404, client, queue, otherTenant);
         assertTrue(readQueue(200, client, queue, maker).required("items").isEmpty(), "Maker cannot review own requests");
         var reviewerQueue = base + "v1/finance/offline-collections/allocation-requests?branchId=";
@@ -457,6 +912,12 @@ final class AdmissionEnrollmentProbe {
 
         UUID journal = UUID.fromString(posted.required("journalId").asText());
         UUID demand = firstWon ? demands.getFirst() : demands.getLast();
+        var afterPosting = readQueue(200, client, statement, checkerToken);
+        assertEquals("125.2500", afterPosting.required("allocated").asText());
+        assertEquals(new java.math.BigDecimal(beforePosting.required("outstanding").asText())
+            .subtract(new java.math.BigDecimal("125.2500")).toPlainString(), afterPosting.required("outstanding").asText());
+        verifyRelief(admin, client, base, maker, checkerToken, tenant, branch, checkerRole, statementAccount,
+            firstWon ? demands.getLast() : demands.getFirst(), statement, firstWon ? "22.5750" : "12.5250");
         assertEquals("POSTED", posted.required("status").asText());
         assertEquals(demand.toString(), posted.required("demandId").asText());
         assertEquals(List.of(originalLiability + "=125.2500/0.0000", revenue + "=0.0000/125.2500"), admin.queryForList("""

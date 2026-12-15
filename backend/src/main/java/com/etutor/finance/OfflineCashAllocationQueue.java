@@ -27,6 +27,18 @@ public class OfflineCashAllocationQueue {
         this.jdbc = jdbc;
     }
 
+    public String statement(Authentication authentication, UUID branch, UUID account, UUID afterPayment) {
+        var actor = actors.resolve(authentication);
+        var tenant = actors.tenantId(authentication);
+        try {
+            return transactions.executeAuthorizedRead(tenant, () -> jdbc.queryForObject(
+                "SELECT finance.fee_statement(?, ?, ?, ?, ?)::text", String.class,
+                actor.issuer(), actor.subject(), branch, account, afterPayment));
+        } catch (RuntimeException failure) {
+            throw translate(failure);
+        }
+    }
+
     public Page read(Authentication authentication, UUID branch, int limit, Cursor after) {
         var actor = actors.resolve(authentication);
         var tenant = actors.tenantId(authentication);
@@ -46,17 +58,21 @@ public class OfflineCashAllocationQueue {
             Item last = rows.get(limit - 1);
             return new Page(List.copyOf(rows.subList(0, limit)), new Cursor(last.requestedAt(), last.requestId()));
         } catch (RuntimeException failure) {
-            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-                if (cause instanceof SQLException sql && sql.getSQLState() != null) {
-                    throw switch (sql.getSQLState()) {
-                        case "42501" -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Allocation approval permission required.");
-                        case "P0002" -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Branch unavailable.");
-                        default -> failure;
-                    };
-                }
-            }
-            throw failure;
+            throw translate(failure);
         }
+    }
+
+    private static RuntimeException translate(RuntimeException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && sql.getSQLState() != null) {
+                return switch (sql.getSQLState()) {
+                    case "42501" -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Allocation approval permission required.");
+                    case "P0002" -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Requested record unavailable.");
+                    default -> failure;
+                };
+            }
+        }
+        return failure;
     }
 
     public record Item(UUID requestId, UUID paymentId, UUID demandId, String amount, String currency,

@@ -40,6 +40,18 @@ public class OfflineCollectionController {
         this.allocationQueue = allocationQueue;
     }
 
+    public static final String STATEMENT_PATH = "/v1/finance/fee-statement";
+
+    @GetMapping(value = STATEMENT_PATH, produces = "application/json")
+    public ResponseEntity<String> statement(Authentication actor,
+            @RequestParam(required = false) String branchId,
+            @RequestParam(required = false) String feeAccountId,
+            @RequestParam(required = false) String afterPaymentId) {
+        String result = allocationQueue.statement(actor, uuid(branchId), uuid(feeAccountId),
+            afterPaymentId == null ? null : uuid(afterPaymentId));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+
     @GetMapping(ALLOCATION_QUEUE_PATH)
     public ResponseEntity<OfflineCashAllocationQueue.Page> pendingAllocations(Authentication actor,
             @RequestParam(required = false) String branchId, @RequestParam(defaultValue = "25") String limit,

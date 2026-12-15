@@ -29,6 +29,11 @@ public class ApiSecurityConfiguration {
         var capacityPatch = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.PATCH, CAPACITY_PATH);
         var paths = PathPatternRequestMatcher.withDefaults();
         RequestMatcher[] onboarding = Stream.of(
+            "/v1/academic/teacher-workspace", "/v1/academic/homework", "/v1/academic/homework/change",
+            "/v1/academic/calendar", "/v1/academic/calendar/entry",
+            "/v1/academic/exams", "/v1/academic/exams/change", "/v1/academic/timetable", "/v1/academic/timetable/change", "/v1/notifications", "/v1/finance/relief", "/v1/finance/relief/decision",
+            "/v1/attendance/register", "/v1/attendance/marks",
+            "/v1/students/search", "/v1/students/profile", "/v1/students/profile/update",
             "/v1/platform/tenants", "/v1/platform/tenants/{tenantId}/activation",
             "/v1/platform/tenants/{tenantId}/first-admin-invitation",
             "/v1/institution/admin-invitations", "/v1/institution/admin-invitations/{invitationId}/acceptance",
@@ -53,7 +58,8 @@ public class ApiSecurityConfiguration {
                         "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                 }
                 if (capacityEnabled) {
-                    auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH, OfflineCollectionController.ALLOCATION_QUEUE_PATH).authenticated();
+                    auth.requestMatchers(HttpMethod.GET, CAPACITY_PATH, OfflineCollectionController.STATEMENT_PATH,
+                        OfflineCollectionController.ALLOCATION_QUEUE_PATH).authenticated();
                     auth.requestMatchers(capacityPatch).authenticated();
                     auth.requestMatchers(onboarding).authenticated();
                 }
